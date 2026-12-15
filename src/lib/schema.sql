@@ -1,5 +1,6 @@
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
+PRAGMA busy_timeout = 5000;
 
 CREATE TABLE IF NOT EXISTS contacts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -53,10 +54,30 @@ CREATE TABLE IF NOT EXISTS reminder_logs (
   recipient_phone TEXT NOT NULL,
   total_owed_paise INTEGER NOT NULL,
   message_text TEXT NOT NULL,
-  mode TEXT NOT NULL CHECK (mode IN ('clipboard', 'deep_link', 'sms_uri')),
-  status TEXT NOT NULL CHECK (status IN ('copied', 'sent', 'skipped')),
+  mode TEXT NOT NULL CHECK (mode IN ('clipboard', 'deep_link', 'sms_uri', 'whatsapp_cloud', 'whatsapp_webhook', 'whatsapp_dry_run')),
+  status TEXT NOT NULL CHECK (status IN ('copied', 'sent', 'failed', 'skipped')),
+  external_message_id TEXT,
+  error_message TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+
+CREATE TABLE IF NOT EXISTS scheduled_reminders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  contact_id INTEGER REFERENCES contacts(id) ON DELETE SET NULL,
+  recipient_name TEXT NOT NULL,
+  recipient_phone TEXT NOT NULL,
+  total_owed_paise INTEGER NOT NULL,
+  message_text TEXT NOT NULL,
+  scheduled_at TEXT NOT NULL,
+  delivery_channel TEXT NOT NULL DEFAULT 'whatsapp' CHECK (delivery_channel IN ('whatsapp', 'manual')),
+  status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'processing', 'sent', 'failed', 'cancelled')),
+  error_message TEXT,
+  sent_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_scheduled_reminders_status
+  ON scheduled_reminders(status, scheduled_at ASC);
 
 CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY,

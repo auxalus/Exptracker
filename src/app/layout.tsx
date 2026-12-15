@@ -4,9 +4,9 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Exptracker — Personal Expense Splitter & EOD Google Messages",
+  title: "Exptracker — Personal Expense Splitter & Payment Reminders",
   description:
-    "Personal expense splitter, Paid on Behalf IOU tracker, and end-of-day Google Messages reminder automation.",
+    "Personal expense splitter, Paid on Behalf IOU tracker, and Google Messages payment reminders.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

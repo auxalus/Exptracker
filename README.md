@@ -1,12 +1,12 @@
 # Exptracker
 
-Personal expense-splitting web application with two distinct ledgers (**Standard Expense Splitter** and **Paid on Behalf 100% IOU Tracker**), local SQLite storage (`node:sqlite`), and a zero-automation End-of-Day Google Messages workflow (clipboard copy, `messages.google.com/web` deep-links, and `sms:` links) built to run cleanly on your machine, in Docker, or in the cloud.
+Personal expense-splitting web application with two distinct ledgers (**Standard Expense Splitter** and **Paid on Behalf 100% IOU Tracker**), local SQLite storage (`node:sqlite`), and a zero-automation Google Messages reminder workflow (**Send Now** or **Schedule for Date & Time**) built to run cleanly on your machine, in Docker, or in the cloud.
 
 ## Tech Stack
 
 - **Frontend & API:** Next.js 16 (App Router, React 19, TypeScript, `output: "standalone"`)
 - **Database:** Built-in Node.js SQLite (`node:sqlite` `DatabaseSync`) stored in `.data/exptracker.db` (zero native C++ build dependencies)
-- **EOD Google Messages Workflow:** 100% browser-automation-free — Guided EOD Queue dialog with 1-click clipboard copy (phone & itemized message), `messages.google.com/web/conversations/new` quick-open links, `sms:` deep-links, and SQLite reminder history logs
+- **Google Messages Reminder Workflow:** 100% browser-automation-free — supports **Send Now** (guided queue with 1-click clipboard copy, `messages.google.com/web/conversations/new` links, and `sms:` links) and **Send at Date & Time** (persisted SQLite schedule queue with due alerts), plus delivery audit logs
 
 ## Local Run
 
@@ -15,7 +15,7 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000).
 
 ## Docker / Cloud Run
 

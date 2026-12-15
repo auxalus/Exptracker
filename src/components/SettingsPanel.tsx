@@ -146,8 +146,9 @@ export function SettingsPanel({
             3. Google Messages Workflow:
           </div>
           <p className="field-hint" style={{ marginBlockStart: "0.25rem" }}>
-            Open the <strong>EOD Summary &amp; Google Messages</strong> tab,
-            click <strong>Send EOD Reminders</strong>, copy the phone number and
+            Open the <strong>Payment Reminders &amp; Messages</strong> tab,
+            choose <strong>Send Now</strong> or schedule a{" "}
+            <strong>Date &amp; Time</strong>, copy the phone number and
             pre-formatted itemized message, and paste directly into your active{" "}
             <code>messages.google.com/web</code> browser tab (or tap{" "}
             <strong>Open SMS App</strong> on mobile/Continuity).

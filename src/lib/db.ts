@@ -7,13 +7,17 @@ import { computeTransactionShares, type SplitParticipantInput } from "./splits.t
 import type {
   AppSettings,
   ContactRecord,
+  DeliveryChannel,
   ReminderLogRecord,
   ReminderMode,
   ReminderStatus,
+  ScheduledReminderRecord,
+  ScheduledReminderStatus,
   SplitMethod,
   TransactionRecord,
   TransactionSection,
   TransactionShareRecord,
+  WhatsAppProviderType,
 } from "./types.ts";
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -21,11 +25,21 @@ const DEFAULT_SETTINGS: AppSettings = {
   currencySymbol: "₹",
   defaultCountryCode: "+91",
   userDisplayName: "Me",
+  whatsappProvider: "dry_run",
+  whatsappMetaPhoneNumberId: "",
+  whatsappMetaApiVersion: "v22.0",
+  whatsappMetaAccessToken: "",
+  whatsappMetaTemplateName: "",
+  whatsappMetaTemplateLang: "en_US",
+  whatsappWebhookUrl: "",
+  whatsappWebhookAuthHeader: "Authorization",
+  whatsappWebhookAuthValue: "",
 };
 
 const SCHEMA_SQL = `
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
+PRAGMA busy_timeout = 5000;
 
 CREATE TABLE IF NOT EXISTS contacts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -79,10 +93,30 @@ CREATE TABLE IF NOT EXISTS reminder_logs (
   recipient_phone TEXT NOT NULL,
   total_owed_paise INTEGER NOT NULL,
   message_text TEXT NOT NULL,
-  mode TEXT NOT NULL CHECK (mode IN ('clipboard', 'deep_link', 'sms_uri')),
-  status TEXT NOT NULL CHECK (status IN ('copied', 'sent', 'skipped')),
+  mode TEXT NOT NULL CHECK (mode IN ('clipboard', 'deep_link', 'sms_uri', 'whatsapp_cloud', 'whatsapp_webhook', 'whatsapp_dry_run')),
+  status TEXT NOT NULL CHECK (status IN ('copied', 'sent', 'failed', 'skipped')),
+  external_message_id TEXT,
+  error_message TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+
+CREATE TABLE IF NOT EXISTS scheduled_reminders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  contact_id INTEGER REFERENCES contacts(id) ON DELETE SET NULL,
+  recipient_name TEXT NOT NULL,
+  recipient_phone TEXT NOT NULL,
+  total_owed_paise INTEGER NOT NULL,
+  message_text TEXT NOT NULL,
+  scheduled_at TEXT NOT NULL,
+  delivery_channel TEXT NOT NULL DEFAULT 'whatsapp' CHECK (delivery_channel IN ('whatsapp', 'manual')),
+  status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'processing', 'sent', 'failed', 'cancelled')),
+  error_message TEXT,
+  sent_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_scheduled_reminders_status
+  ON scheduled_reminders(status, scheduled_at ASC);
 
 CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY,
@@ -120,6 +154,7 @@ export function getDb(): DatabaseSync {
 
   const db = new DatabaseSync(targetPath);
   db.exec(SCHEMA_SQL);
+  migrateSchemaIfNeeded(db);
   seedDefaultSettings(db);
 
   globalForDb.__exptrackerDb = db;
@@ -135,6 +170,113 @@ export function resetDbForTests(): void {
   }
 }
 
+function migrateSchemaIfNeeded(db: DatabaseSync): void {
+  const needsLogsMigration = () => {
+    const t = db
+      .prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'reminder_logs'",
+      )
+      .get() as { sql?: string } | undefined;
+    return Boolean(
+      t?.sql &&
+        (!t.sql.includes("whatsapp_cloud") ||
+          !t.sql.includes("external_message_id")),
+    );
+  };
+
+  if (needsLogsMigration()) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (needsLogsMigration()) {
+        db.exec(`
+          CREATE TABLE reminder_logs_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            target_date TEXT NOT NULL,
+            contact_id INTEGER REFERENCES contacts(id) ON DELETE SET NULL,
+            recipient_name TEXT NOT NULL,
+            recipient_phone TEXT NOT NULL,
+            total_owed_paise INTEGER NOT NULL,
+            message_text TEXT NOT NULL,
+            mode TEXT NOT NULL CHECK (mode IN ('clipboard', 'deep_link', 'sms_uri', 'whatsapp_cloud', 'whatsapp_webhook', 'whatsapp_dry_run')),
+            status TEXT NOT NULL CHECK (status IN ('copied', 'sent', 'failed', 'skipped')),
+            external_message_id TEXT,
+            error_message TEXT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+          );
+          INSERT INTO reminder_logs_new (
+            id, target_date, contact_id, recipient_name, recipient_phone,
+            total_owed_paise, message_text, mode, status, created_at
+          )
+          SELECT
+            id, target_date, contact_id, recipient_name, recipient_phone,
+            total_owed_paise, message_text, mode, status, created_at
+          FROM reminder_logs;
+          DROP TABLE reminder_logs;
+          ALTER TABLE reminder_logs_new RENAME TO reminder_logs;
+        `);
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  const needsSchedMigration = () => {
+    const t = db
+      .prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'scheduled_reminders'",
+      )
+      .get() as { sql?: string } | undefined;
+    return Boolean(
+      t?.sql &&
+        (!t.sql.includes("delivery_channel") ||
+          !t.sql.includes("'processing'") ||
+          !t.sql.includes("'failed'")),
+    );
+  };
+
+  if (needsSchedMigration()) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (needsSchedMigration()) {
+        db.exec(`
+          CREATE TABLE scheduled_reminders_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            contact_id INTEGER REFERENCES contacts(id) ON DELETE SET NULL,
+            recipient_name TEXT NOT NULL,
+            recipient_phone TEXT NOT NULL,
+            total_owed_paise INTEGER NOT NULL,
+            message_text TEXT NOT NULL,
+            scheduled_at TEXT NOT NULL,
+            delivery_channel TEXT NOT NULL DEFAULT 'whatsapp' CHECK (delivery_channel IN ('whatsapp', 'manual')),
+            status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'processing', 'sent', 'failed', 'cancelled')),
+            error_message TEXT,
+            sent_at TEXT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+          );
+          INSERT INTO scheduled_reminders_new (
+            id, contact_id, recipient_name, recipient_phone,
+            total_owed_paise, message_text, scheduled_at, status, sent_at, created_at
+          )
+          SELECT
+            id, contact_id, recipient_name, recipient_phone,
+            total_owed_paise, message_text, scheduled_at, status, sent_at, created_at
+          FROM scheduled_reminders;
+          DROP TABLE scheduled_reminders;
+          ALTER TABLE scheduled_reminders_new RENAME TO scheduled_reminders;
+          CREATE INDEX IF NOT EXISTS idx_scheduled_reminders_status
+            ON scheduled_reminders(status, scheduled_at ASC);
+        `);
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+}
+
 function seedDefaultSettings(db: DatabaseSync): void {
   const stmt = db.prepare(
     "INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)",
@@ -143,6 +285,33 @@ function seedDefaultSettings(db: DatabaseSync): void {
   stmt.run("currency_symbol", DEFAULT_SETTINGS.currencySymbol);
   stmt.run("default_country_code", DEFAULT_SETTINGS.defaultCountryCode);
   stmt.run("user_display_name", DEFAULT_SETTINGS.userDisplayName);
+  stmt.run("whatsapp_provider", DEFAULT_SETTINGS.whatsappProvider);
+  stmt.run(
+    "whatsapp_meta_phone_number_id",
+    DEFAULT_SETTINGS.whatsappMetaPhoneNumberId,
+  );
+  stmt.run("whatsapp_meta_api_version", DEFAULT_SETTINGS.whatsappMetaApiVersion);
+  stmt.run(
+    "whatsapp_meta_access_token",
+    DEFAULT_SETTINGS.whatsappMetaAccessToken,
+  );
+  stmt.run(
+    "whatsapp_meta_template_name",
+    DEFAULT_SETTINGS.whatsappMetaTemplateName,
+  );
+  stmt.run(
+    "whatsapp_meta_template_lang",
+    DEFAULT_SETTINGS.whatsappMetaTemplateLang,
+  );
+  stmt.run("whatsapp_webhook_url", DEFAULT_SETTINGS.whatsappWebhookUrl);
+  stmt.run(
+    "whatsapp_webhook_auth_header",
+    DEFAULT_SETTINGS.whatsappWebhookAuthHeader,
+  );
+  stmt.run(
+    "whatsapp_webhook_auth_value",
+    DEFAULT_SETTINGS.whatsappWebhookAuthValue,
+  );
 }
 
 export function getSettings(db = getDb()): AppSettings {
@@ -151,6 +320,16 @@ export function getSettings(db = getDb()): AppSettings {
     .all() as Array<{ key: string; value: string }>;
 
   const map = new Map(rows.map((row) => [row.key, row.value]));
+  const rawProvider =
+    process.env.WHATSAPP_PROVIDER?.trim() ||
+    map.get("whatsapp_provider") ||
+    DEFAULT_SETTINGS.whatsappProvider;
+
+  const whatsappProvider: WhatsAppProviderType =
+    rawProvider === "meta_cloud" || rawProvider === "webhook"
+      ? rawProvider
+      : "dry_run";
+
   return {
     currencyCode: map.get("currency_code") ?? DEFAULT_SETTINGS.currencyCode,
     currencySymbol:
@@ -159,6 +338,59 @@ export function getSettings(db = getDb()): AppSettings {
       map.get("default_country_code") ?? DEFAULT_SETTINGS.defaultCountryCode,
     userDisplayName:
       map.get("user_display_name") ?? DEFAULT_SETTINGS.userDisplayName,
+    whatsappProvider,
+    whatsappMetaPhoneNumberId:
+      process.env.WHATSAPP_META_PHONE_NUMBER_ID?.trim() ||
+      map.get("whatsapp_meta_phone_number_id") ||
+      DEFAULT_SETTINGS.whatsappMetaPhoneNumberId,
+    whatsappMetaApiVersion:
+      process.env.WHATSAPP_META_API_VERSION?.trim() ||
+      map.get("whatsapp_meta_api_version") ||
+      DEFAULT_SETTINGS.whatsappMetaApiVersion,
+    whatsappMetaAccessToken:
+      process.env.WHATSAPP_META_ACCESS_TOKEN?.trim() ||
+      map.get("whatsapp_meta_access_token") ||
+      DEFAULT_SETTINGS.whatsappMetaAccessToken,
+    whatsappMetaTemplateName:
+      process.env.WHATSAPP_META_TEMPLATE_NAME?.trim() ||
+      map.get("whatsapp_meta_template_name") ||
+      DEFAULT_SETTINGS.whatsappMetaTemplateName,
+    whatsappMetaTemplateLang:
+      process.env.WHATSAPP_META_TEMPLATE_LANG?.trim() ||
+      map.get("whatsapp_meta_template_lang") ||
+      DEFAULT_SETTINGS.whatsappMetaTemplateLang,
+    whatsappWebhookUrl:
+      process.env.WHATSAPP_WEBHOOK_URL?.trim() ||
+      map.get("whatsapp_webhook_url") ||
+      DEFAULT_SETTINGS.whatsappWebhookUrl,
+    whatsappWebhookAuthHeader:
+      process.env.WHATSAPP_WEBHOOK_AUTH_HEADER?.trim() ||
+      map.get("whatsapp_webhook_auth_header") ||
+      DEFAULT_SETTINGS.whatsappWebhookAuthHeader,
+    whatsappWebhookAuthValue:
+      process.env.WHATSAPP_WEBHOOK_AUTH_VALUE?.trim() ||
+      map.get("whatsapp_webhook_auth_value") ||
+      DEFAULT_SETTINGS.whatsappWebhookAuthValue,
+  };
+}
+
+export function sanitizeSettingsForClient(
+  settings: AppSettings,
+): Omit<
+  AppSettings,
+  "whatsappMetaAccessToken" | "whatsappWebhookAuthValue"
+> & {
+  whatsappMetaAccessToken: string;
+  whatsappWebhookAuthValue: string;
+  hasMetaAccessToken: boolean;
+  hasWebhookAuthValue: boolean;
+} {
+  return {
+    ...settings,
+    whatsappMetaAccessToken: "",
+    whatsappWebhookAuthValue: "",
+    hasMetaAccessToken: Boolean(settings.whatsappMetaAccessToken),
+    hasWebhookAuthValue: Boolean(settings.whatsappWebhookAuthValue),
   };
 }
 
@@ -185,6 +417,65 @@ export function updateSettings(
   }
   if (patch.userDisplayName !== undefined) {
     stmt.run("user_display_name", patch.userDisplayName.trim() || "Me");
+  }
+  if (patch.whatsappProvider !== undefined) {
+    const provider: WhatsAppProviderType =
+      patch.whatsappProvider === "meta_cloud" ||
+      patch.whatsappProvider === "webhook"
+        ? patch.whatsappProvider
+        : "dry_run";
+    stmt.run("whatsapp_provider", provider);
+  }
+  if (patch.whatsappMetaPhoneNumberId !== undefined) {
+    stmt.run(
+      "whatsapp_meta_phone_number_id",
+      patch.whatsappMetaPhoneNumberId.trim(),
+    );
+  }
+  if (patch.whatsappMetaApiVersion !== undefined) {
+    stmt.run(
+      "whatsapp_meta_api_version",
+      patch.whatsappMetaApiVersion.trim() || "v22.0",
+    );
+  }
+  if (
+    patch.whatsappMetaAccessToken !== undefined &&
+    patch.whatsappMetaAccessToken.trim() !== ""
+  ) {
+    stmt.run(
+      "whatsapp_meta_access_token",
+      patch.whatsappMetaAccessToken.trim(),
+    );
+  }
+  if (patch.whatsappMetaTemplateName !== undefined) {
+    stmt.run(
+      "whatsapp_meta_template_name",
+      patch.whatsappMetaTemplateName.trim(),
+    );
+  }
+  if (patch.whatsappMetaTemplateLang !== undefined) {
+    stmt.run(
+      "whatsapp_meta_template_lang",
+      patch.whatsappMetaTemplateLang.trim() || "en_US",
+    );
+  }
+  if (patch.whatsappWebhookUrl !== undefined) {
+    stmt.run("whatsapp_webhook_url", patch.whatsappWebhookUrl.trim());
+  }
+  if (patch.whatsappWebhookAuthHeader !== undefined) {
+    stmt.run(
+      "whatsapp_webhook_auth_header",
+      patch.whatsappWebhookAuthHeader.trim() || "Authorization",
+    );
+  }
+  if (
+    patch.whatsappWebhookAuthValue !== undefined &&
+    patch.whatsappWebhookAuthValue.trim() !== ""
+  ) {
+    stmt.run(
+      "whatsapp_webhook_auth_value",
+      patch.whatsappWebhookAuthValue.trim(),
+    );
   }
 
   return getSettings(db);
@@ -458,12 +749,12 @@ export function updateSharePaidStatus(
 }
 
 export function markContactSharesPaid(
-  params: { contactId: number; targetDate?: string; includePrevious?: boolean },
+  params: { contactId: number; filterDate?: string | null },
   db = getDb(),
 ): number {
   const paidAt = new Date().toISOString();
 
-  if (!params.targetDate || params.includePrevious) {
+  if (!params.filterDate) {
     const res = db
       .prepare(
         "UPDATE transaction_shares SET is_paid = 1, paid_at = ? WHERE contact_id = ? AND is_paid = 0",
@@ -480,7 +771,7 @@ export function markContactSharesPaid(
          AND is_paid = 0
          AND transaction_id IN (SELECT id FROM transactions WHERE occurred_date = ?)`,
     )
-    .run(paidAt, params.contactId, params.targetDate);
+    .run(paidAt, params.contactId, params.filterDate);
   return Number(res.changes);
 }
 
@@ -503,6 +794,8 @@ export function insertReminderLog(
     messageText: string;
     mode: ReminderMode;
     status: ReminderStatus;
+    externalMessageId?: string | null;
+    errorMessage?: string | null;
   },
   db = getDb(),
 ): ReminderLogRecord {
@@ -516,8 +809,10 @@ export function insertReminderLog(
          total_owed_paise,
          message_text,
          mode,
-         status
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         status,
+         external_message_id,
+         error_message
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       entry.targetDate,
@@ -528,6 +823,8 @@ export function insertReminderLog(
       entry.messageText,
       entry.mode,
       entry.status,
+      entry.externalMessageId ?? null,
+      entry.errorMessage ?? null,
     );
 
   const row = db
@@ -543,6 +840,185 @@ export function listReminderLogs(limit = 30, db = getDb()): ReminderLogRecord[] 
     .all(limit) as Array<Record<string, unknown>>;
 
   return rows.map(mapReminderLogRow);
+}
+
+export function createScheduledReminder(
+  entry: {
+    contactId: number | null;
+    recipientName: string;
+    recipientPhone: string;
+    totalOwedPaise: number;
+    messageText: string;
+    scheduledAt: string;
+    deliveryChannel?: DeliveryChannel;
+  },
+  db = getDb(),
+): ScheduledReminderRecord {
+  const scheduledAt = entry.scheduledAt.trim();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(scheduledAt)) {
+    throw new Error(
+      "Valid schedule date and time (YYYY-MM-DDTHH:mm) is required.",
+    );
+  }
+
+  const channel: DeliveryChannel =
+    entry.deliveryChannel === "manual" ? "manual" : "whatsapp";
+
+  const res = db
+    .prepare(
+      `INSERT INTO scheduled_reminders (
+         contact_id,
+         recipient_name,
+         recipient_phone,
+         total_owed_paise,
+         message_text,
+         scheduled_at,
+         delivery_channel,
+         status,
+         error_message,
+         sent_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled', NULL, NULL)`,
+    )
+    .run(
+      entry.contactId,
+      entry.recipientName.trim(),
+      entry.recipientPhone.trim(),
+      entry.totalOwedPaise,
+      entry.messageText.trim(),
+      scheduledAt,
+      channel,
+    );
+
+  const row = db
+    .prepare("SELECT * FROM scheduled_reminders WHERE id = ?")
+    .get(Number(res.lastInsertRowid)) as Record<string, unknown>;
+
+  return mapScheduledReminderRow(row);
+}
+
+export function listScheduledReminders(
+  db = getDb(),
+): ScheduledReminderRecord[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM scheduled_reminders
+       ORDER BY
+         CASE status
+           WHEN 'processing' THEN 0
+           WHEN 'scheduled' THEN 1
+           WHEN 'failed' THEN 2
+           WHEN 'sent' THEN 3
+           ELSE 4
+         END ASC,
+         scheduled_at ASC,
+         id DESC
+       LIMIT 50`,
+    )
+    .all() as Array<Record<string, unknown>>;
+
+  return rows.map(mapScheduledReminderRow);
+}
+
+export function claimDueWhatsAppReminders(
+  currentLocalDateTime: string,
+  db = getDb(),
+): ScheduledReminderRecord[] {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const dueRows = db
+      .prepare(
+        `SELECT * FROM scheduled_reminders
+         WHERE delivery_channel = 'whatsapp'
+           AND status = 'scheduled'
+           AND scheduled_at <= ?
+         ORDER BY scheduled_at ASC, id ASC`,
+      )
+      .all(currentLocalDateTime) as Array<Record<string, unknown>>;
+
+    if (dueRows.length === 0) {
+      db.exec("COMMIT");
+      return [];
+    }
+
+    const markProcessing = db.prepare(
+      "UPDATE scheduled_reminders SET status = 'processing', error_message = NULL WHERE id = ? AND status = 'scheduled'",
+    );
+
+    const claimed: ScheduledReminderRecord[] = [];
+    for (const row of dueRows) {
+      const id = Number(row.id);
+      const res = markProcessing.run(id);
+      if (res.changes > 0) {
+        claimed.push(mapScheduledReminderRow({ ...row, status: "processing" }));
+      }
+    }
+
+    db.exec("COMMIT");
+    return claimed;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function updateScheduledReminder(
+  id: number,
+  patch: {
+    status?: ScheduledReminderStatus;
+    scheduledAt?: string;
+    deliveryChannel?: DeliveryChannel;
+    errorMessage?: string | null;
+  },
+  db = getDb(),
+): ScheduledReminderRecord {
+  const existing = db
+    .prepare("SELECT * FROM scheduled_reminders WHERE id = ?")
+    .get(id) as Record<string, unknown> | undefined;
+
+  if (!existing) {
+    throw new Error(`Scheduled reminder #${id} not found.`);
+  }
+
+  const nextStatus =
+    patch.status ?? (existing.status as ScheduledReminderStatus);
+  const nextScheduledAt = patch.scheduledAt
+    ? patch.scheduledAt.trim()
+    : String(existing.scheduled_at);
+  const nextChannel =
+    patch.deliveryChannel ?? (existing.delivery_channel as DeliveryChannel);
+
+  if (
+    patch.scheduledAt &&
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(nextScheduledAt)
+  ) {
+    throw new Error(
+      "Valid schedule date and time (YYYY-MM-DDTHH:mm) is required.",
+    );
+  }
+
+  const sentAt =
+    nextStatus === "sent"
+      ? new Date().toISOString()
+      : (existing.sent_at as string | null);
+
+  const errorMessage =
+    patch.errorMessage !== undefined
+      ? patch.errorMessage
+      : nextStatus === "sent" || nextStatus === "scheduled"
+        ? null
+        : (existing.error_message as string | null);
+
+  db.prepare(
+    `UPDATE scheduled_reminders
+     SET status = ?, scheduled_at = ?, delivery_channel = ?, error_message = ?, sent_at = ?
+     WHERE id = ?`,
+  ).run(nextStatus, nextScheduledAt, nextChannel, errorMessage, sentAt, id);
+
+  const updated = db
+    .prepare("SELECT * FROM scheduled_reminders WHERE id = ?")
+    .get(id) as Record<string, unknown>;
+
+  return mapScheduledReminderRow(updated);
 }
 
 function getSharesByTransactionIds(
@@ -618,6 +1094,29 @@ function mapReminderLogRow(row: Record<string, unknown>): ReminderLogRecord {
     messageText: String(row.message_text),
     mode: row.mode as ReminderMode,
     status: row.status as ReminderStatus,
+    externalMessageId: row.external_message_id
+      ? String(row.external_message_id)
+      : null,
+    errorMessage: row.error_message ? String(row.error_message) : null,
+    createdAt: String(row.created_at),
+  };
+}
+
+function mapScheduledReminderRow(
+  row: Record<string, unknown>,
+): ScheduledReminderRecord {
+  return {
+    id: Number(row.id),
+    contactId: row.contact_id === null ? null : Number(row.contact_id),
+    recipientName: String(row.recipient_name),
+    recipientPhone: String(row.recipient_phone),
+    totalOwedPaise: Number(row.total_owed_paise),
+    messageText: String(row.message_text),
+    scheduledAt: String(row.scheduled_at),
+    deliveryChannel: (row.delivery_channel as DeliveryChannel) ?? "whatsapp",
+    status: row.status as ScheduledReminderStatus,
+    errorMessage: row.error_message ? String(row.error_message) : null,
+    sentAt: row.sent_at ? String(row.sent_at) : null,
     createdAt: String(row.created_at),
   };
 }

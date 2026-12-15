@@ -5,9 +5,9 @@
   "type": "module",
   "description": "Personal expense-splitting web app with Standard Split, Paid-on-Behalf IOU tracker, SQLite storage, and zero-automation EOD Google Messages clipboard/deep-link workflow.",
   "scripts": {
-    "dev": "next dev --webpack",
+    "dev": "next dev --webpack -H 127.0.0.1",
     "build": "next build --webpack",
-    "start": "next start",
+    "start": "next start -H 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts"
   },

@@ -98,7 +98,7 @@ export function TransactionList({
           <h2 className="card-title">{sectionTitle}</h2>
           <p className="card-subtitle" style={{ marginBlockEnd: 0 }}>
             Toggle each person&apos;s payment status in real time. Unpaid items
-            roll into your End-of-Day summary.
+            roll into your Payment Reminders tab.
           </p>
         </div>
 

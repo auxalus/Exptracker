@@ -3,13 +3,14 @@ import {
   getSettings,
   listContacts,
   listReminderLogs,
+  listScheduledReminders,
   listTransactions,
 } from "@/lib/db";
 import {
-  getEodSummary,
   getLocalNowDateTimeInput,
   getLocalTodayDateString,
-} from "@/lib/eod";
+  getRemindersSummary,
+} from "@/lib/reminders";
 
 export const dynamic = "force-dynamic";
 
@@ -19,15 +20,17 @@ export default function HomePage() {
   const transactions = listTransactions();
   const contacts = listContacts();
   const settings = getSettings();
-  const eodSummary = getEodSummary({ targetDate: todayDate });
+  const remindersSummary = getRemindersSummary();
   const reminderLogs = listReminderLogs(30);
+  const scheduledReminders = listScheduledReminders();
 
   return (
     <ExptrackerApp
       initialTransactions={transactions}
       initialContacts={contacts}
-      initialEodSummary={eodSummary}
+      initialRemindersSummary={remindersSummary}
       initialReminderLogs={reminderLogs}
+      initialScheduledReminders={scheduledReminders}
       initialSettings={settings}
       initialTodayDate={todayDate}
       initialNowDateTime={nowDateTime}

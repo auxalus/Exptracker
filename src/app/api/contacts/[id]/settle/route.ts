@@ -19,14 +19,12 @@ export async function POST(
     }
 
     const body = (await request.json().catch(() => ({}))) as {
-      targetDate?: string;
-      includePrevious?: boolean;
+      filterDate?: string | null;
     };
 
     const settledCount = markContactSharesPaid({
       contactId,
-      targetDate: body.targetDate,
-      includePrevious: body.includePrevious,
+      filterDate: body.filterDate ?? null,
     });
 
     return NextResponse.json({ settledCount, contactId });

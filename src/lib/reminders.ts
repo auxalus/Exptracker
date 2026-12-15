@@ -3,9 +3,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { formatPaise } from "./currency.ts";
 import { getDb, getSettings } from "./db.ts";
 import type {
-  EodContactSummary,
-  EodItemSummary,
-  EodSummaryResponse,
+  ContactReminderSummary,
+  ReminderItemSummary,
+  RemindersSummaryResponse,
   TransactionSection,
 } from "./types.ts";
 
@@ -42,18 +42,16 @@ function formatReadableDate(isoDate: string): string {
  */
 export function formatReminderMessage(params: {
   recipientName: string;
-  targetDate: string;
-  includePreviousUnpaid: boolean;
-  items: EodItemSummary[];
+  filterDate: string | null;
+  items: ReminderItemSummary[];
   totalPendingPaise: number;
   currencyCode: string;
   currencySymbol: string;
 }): string {
   const firstName = params.recipientName.trim().split(/\s+/)[0] || "there";
-  const dateLabel = formatReadableDate(params.targetDate);
-  const scopeText = params.includePreviousUnpaid
-    ? `up to ${dateLabel}`
-    : `for ${dateLabel}`;
+  const scopeText = params.filterDate
+    ? `for ${formatReadableDate(params.filterDate)}`
+    : "across pending expenses";
 
   const lines = params.items.map((item) => {
     const tag =
@@ -73,7 +71,7 @@ export function formatReminderMessage(params: {
   );
 
   return [
-    `Hi ${firstName}, here's your Exptracker expense summary ${scopeText}:`,
+    `Hi ${firstName}, here's your Exptracker balance summary ${scopeText}:`,
     "",
     ...lines,
     "",
@@ -83,27 +81,21 @@ export function formatReminderMessage(params: {
 }
 
 /**
- * Aggregates all unpaid shares per contact across both Standard Split and Paid on Behalf sections.
+ * Aggregates unpaid shares per contact across both Standard Split and Paid on Behalf sections.
+ * When filterDate is null/empty, includes all unpaid balances regardless of date.
  */
-export function getEodSummary(
+export function getRemindersSummary(
   options?: {
-    targetDate?: string;
-    includePreviousUnpaid?: boolean;
+    filterDate?: string | null;
     contactIds?: number[];
   },
   db: DatabaseSync = getDb(),
-): EodSummaryResponse {
-  const targetDate = options?.targetDate?.trim() || getLocalTodayDateString();
-  const includePreviousUnpaid = Boolean(options?.includePreviousUnpaid);
+): RemindersSummaryResponse {
+  const filterDate = options?.filterDate?.trim() || null;
   const settings = getSettings(db);
 
-  const dateFilter = includePreviousUnpaid
-    ? "t.occurred_date <= ?"
-    : "t.occurred_date = ?";
-
-  const rows = db
-    .prepare(
-      `SELECT
+  const query = filterDate
+    ? `SELECT
          ts.id AS share_id,
          ts.transaction_id,
          ts.contact_id,
@@ -116,10 +108,27 @@ export function getEodSummary(
        FROM transaction_shares ts
        INNER JOIN transactions t ON t.id = ts.transaction_id
        INNER JOIN contacts c ON c.id = ts.contact_id
-       WHERE ts.is_paid = 0 AND ${dateFilter}
-       ORDER BY c.name COLLATE NOCASE ASC, t.occurred_at ASC, ts.id ASC`,
-    )
-    .all(targetDate) as Array<{
+       WHERE ts.is_paid = 0 AND t.occurred_date = ?
+       ORDER BY c.name COLLATE NOCASE ASC, t.occurred_at ASC, ts.id ASC`
+    : `SELECT
+         ts.id AS share_id,
+         ts.transaction_id,
+         ts.contact_id,
+         c.name AS contact_name,
+         c.phone AS contact_phone,
+         ts.share_amount_paise,
+         t.description,
+         t.occurred_at,
+         t.section
+       FROM transaction_shares ts
+       INNER JOIN transactions t ON t.id = ts.transaction_id
+       INNER JOIN contacts c ON c.id = ts.contact_id
+       WHERE ts.is_paid = 0
+       ORDER BY c.name COLLATE NOCASE ASC, t.occurred_at ASC, ts.id ASC`;
+
+  const rows = (filterDate
+    ? db.prepare(query).all(filterDate)
+    : db.prepare(query).all()) as Array<{
     share_id: number;
     transaction_id: number;
     contact_id: number;
@@ -143,7 +152,7 @@ export function getEodSummary(
       name: string;
       phone: string;
       totalPendingPaise: number;
-      items: EodItemSummary[];
+      items: ReminderItemSummary[];
     }
   >();
 
@@ -175,7 +184,7 @@ export function getEodSummary(
     });
   }
 
-  const contacts: EodContactSummary[] = Array.from(grouped.values()).map(
+  const contacts: ContactReminderSummary[] = Array.from(grouped.values()).map(
     (entry) => ({
       contactId: entry.contactId,
       name: entry.name,
@@ -184,8 +193,7 @@ export function getEodSummary(
       items: entry.items,
       draftMessage: formatReminderMessage({
         recipientName: entry.name,
-        targetDate,
-        includePreviousUnpaid,
+        filterDate,
         items: entry.items,
         totalPendingPaise: entry.totalPendingPaise,
         currencyCode: settings.currencyCode,
@@ -200,8 +208,7 @@ export function getEodSummary(
   );
 
   return {
-    targetDate,
-    includePreviousUnpaid,
+    filterDate,
     grandTotalPendingPaise,
     contacts,
   };

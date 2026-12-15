@@ -724,34 +724,34 @@ input[type="checkbox"] {
 }
 
 @container (width < 640px) {
-  .responsive-eod-table,
-  .responsive-eod-table thead,
-  .responsive-eod-table tbody,
-  .responsive-eod-table tr,
-  .responsive-eod-table th,
-  .responsive-eod-table td {
+  .responsive-table,
+  .responsive-table thead,
+  .responsive-table tbody,
+  .responsive-table tr,
+  .responsive-table th,
+  .responsive-table td {
     display: block;
   }
 
-  .responsive-eod-table thead {
+  .responsive-table thead {
     display: none;
   }
 
-  .responsive-eod-table tbody tr {
+  .responsive-table tbody tr {
     margin: 0.75rem;
     border: 1px solid var(--border);
     border-radius: 0.75rem;
     overflow: hidden;
   }
 
-  .responsive-eod-table tbody th {
+  .responsive-table tbody th {
     position: sticky;
     inset-block-start: 0;
     z-index: 2;
     background: var(--surface-subtle);
   }
 
-  .responsive-eod-table td::before {
+  .responsive-table td::before {
     content: attr(data-label) ": ";
     font-weight: 700;
     color: var(--text-muted);

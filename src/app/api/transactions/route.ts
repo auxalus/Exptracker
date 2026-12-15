@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 
-import { parseAmountToPaise } from "@/lib/currency";
-import { createTransaction, listTransactions } from "@/lib/db";
+import { formatPaise, parseAmountToPaise } from "@/lib/currency";
+import { createTransaction, getSettings, listTransactions } from "@/lib/db";
 import type { SplitParticipantInput } from "@/lib/splits";
 import type { SplitMethod, TransactionSection } from "@/lib/types";
+import { callWhatsAppService } from "@/lib/whatsappClient";
 
 export const dynamic = "force-dynamic";
 
@@ -45,6 +46,7 @@ export async function POST(request: Request) {
       includePayer?: boolean;
       notes?: string;
       participants?: SplitParticipantInput[];
+      sendWhatsAppNow?: boolean;
     };
 
     if (body.totalAmount === undefined || body.totalAmount === null) {
@@ -72,7 +74,81 @@ export async function POST(request: Request) {
       participants: Array.isArray(body.participants) ? body.participants : [],
     });
 
-    return NextResponse.json({ transaction }, { status: 201 });
+    let whatsappDispatch: {
+      sentCount: number;
+      failedCount: number;
+      error?: string;
+    } | null = null;
+
+    if (body.sendWhatsAppNow) {
+      const settings = getSettings();
+      const tag =
+        transaction.section === "paid_on_behalf"
+          ? "Paid on behalf (100% IOU)"
+          : "Shared Split";
+      const totalFormatted = formatPaise(
+        transaction.totalAmountPaise,
+        settings.currencyCode,
+        settings.currencySymbol,
+      );
+
+      try {
+        const res = await callWhatsAppService<{
+          sentCount?: number;
+          failedCount?: number;
+          error?: string;
+        }>("/send", {
+          method: "POST",
+          body: JSON.stringify({
+            items: transaction.shares.map((share) => {
+              const firstName =
+                share.participantName.trim().split(/\s+/)[0] || "there";
+              const shareFormatted = formatPaise(
+                share.shareAmountPaise,
+                settings.currencyCode,
+                settings.currencySymbol,
+              );
+              const message = [
+                `Hi ${firstName}, new Exptracker entry logged:`,
+                `• ${transaction.description} (${tag})`,
+                `• Total bill: ${totalFormatted}`,
+                `• Your share: ${shareFormatted}`,
+                "Please settle when convenient. Thanks!",
+              ].join("\n");
+
+              return {
+                contactId: share.contactId,
+                recipientName: share.participantName,
+                recipientPhone: share.participantPhone,
+                totalOwedPaise: share.shareAmountPaise,
+                message,
+                targetDate: transaction.occurredDate,
+              };
+            }),
+          }),
+        });
+
+        whatsappDispatch = {
+          sentCount: res.data.sentCount ?? 0,
+          failedCount: res.data.failedCount ?? 0,
+          error: res.data.error,
+        };
+      } catch (err) {
+        whatsappDispatch = {
+          sentCount: 0,
+          failedCount: transaction.shares.length,
+          error:
+            err instanceof Error
+              ? err.message
+              : "WhatsApp service call failed.",
+        };
+      }
+    }
+
+    return NextResponse.json(
+      { transaction, whatsappDispatch },
+      { status: 201 },
+    );
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Failed to create transaction.";

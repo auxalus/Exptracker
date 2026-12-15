@@ -29,9 +29,9 @@ interface TransactionFormProps {
   onAnnounce: (message: string, isError?: boolean) => void;
 }
 
-function makeEmptyParticipant(index: number): ParticipantDraft {
+function makeEmptyParticipant(uid: string): ParticipantDraft {
   return {
-    uid: `p-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
+    uid,
     name: "",
     phone: "",
     customAmount: "",
@@ -51,6 +51,7 @@ export function TransactionForm({
   const baseFieldId = useId();
   const contactsDatalistId = useId();
   const phoneHintId = useId();
+  const nextParticipantSeqRef = useRef(1);
   const descriptionId = `${baseFieldId}-description`;
   const amountId = `${baseFieldId}-amount`;
   const datetimeId = `${baseFieldId}-datetime`;
@@ -65,8 +66,8 @@ export function TransactionForm({
   const [splitMethod, setSplitMethod] = useState<SplitMethod>("equal");
   const [includePayer, setIncludePayer] = useState(true);
   const [notes, setNotes] = useState("");
-  const [participants, setParticipants] = useState<ParticipantDraft[]>([
-    makeEmptyParticipant(0),
+  const [participants, setParticipants] = useState<ParticipantDraft[]>(() => [
+    makeEmptyParticipant(`${baseFieldId}-p-0`),
   ]);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -122,8 +123,14 @@ export function TransactionForm({
     }
   }, [totalAmount, participants, section, splitMethod, effectiveIncludePayer]);
 
+  function nextUid() {
+    const seq = nextParticipantSeqRef.current;
+    nextParticipantSeqRef.current += 1;
+    return `${baseFieldId}-p-${seq}`;
+  }
+
   function addParticipantRow() {
-    setParticipants((prev) => [...prev, makeEmptyParticipant(prev.length)]);
+    setParticipants((prev) => [...prev, makeEmptyParticipant(nextUid())]);
   }
 
   function removeParticipantRow(uid: string) {
@@ -179,7 +186,7 @@ export function TransactionForm({
       return [
         ...prev,
         {
-          ...makeEmptyParticipant(prev.length),
+          ...makeEmptyParticipant(nextUid()),
           name: contact.name,
           phone: contact.phone,
         },
@@ -272,7 +279,7 @@ export function TransactionForm({
       setDescription("");
       setTotalAmount("");
       setNotes("");
-      setParticipants([makeEmptyParticipant(0)]);
+      setParticipants([makeEmptyParticipant(nextUid())]);
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : "Failed to save transaction.";

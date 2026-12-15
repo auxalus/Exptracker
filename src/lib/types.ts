@@ -2,9 +2,26 @@ export type TransactionSection = "standard_split" | "paid_on_behalf";
 
 export type SplitMethod = "equal" | "custom_amount" | "percentage" | "full_iou";
 
-export type ReminderMode = "clipboard" | "deep_link" | "sms_uri";
+export type ReminderMode =
+  | "clipboard"
+  | "deep_link"
+  | "sms_uri"
+  | "whatsapp_cloud"
+  | "whatsapp_webhook"
+  | "whatsapp_dry_run";
 
-export type ReminderStatus = "copied" | "sent" | "skipped";
+export type ReminderStatus = "copied" | "sent" | "failed" | "skipped";
+
+export type ScheduledReminderStatus =
+  | "scheduled"
+  | "processing"
+  | "sent"
+  | "failed"
+  | "cancelled";
+
+export type DeliveryChannel = "whatsapp" | "manual";
+
+export type WhatsAppProviderType = "dry_run" | "meta_cloud" | "webhook";
 
 export interface ContactRecord {
   id: number;
@@ -46,9 +63,18 @@ export interface AppSettings {
   currencySymbol: string;
   defaultCountryCode: string;
   userDisplayName: string;
+  whatsappProvider: WhatsAppProviderType;
+  whatsappMetaPhoneNumberId: string;
+  whatsappMetaApiVersion: string;
+  whatsappMetaAccessToken: string;
+  whatsappMetaTemplateName: string;
+  whatsappMetaTemplateLang: string;
+  whatsappWebhookUrl: string;
+  whatsappWebhookAuthHeader: string;
+  whatsappWebhookAuthValue: string;
 }
 
-export interface EodItemSummary {
+export interface ReminderItemSummary {
   shareId: number;
   transactionId: number;
   description: string;
@@ -57,20 +83,19 @@ export interface EodItemSummary {
   amountPaise: number;
 }
 
-export interface EodContactSummary {
+export interface ContactReminderSummary {
   contactId: number;
   name: string;
   phone: string;
   totalPendingPaise: number;
-  items: EodItemSummary[];
+  items: ReminderItemSummary[];
   draftMessage: string;
 }
 
-export interface EodSummaryResponse {
-  targetDate: string;
-  includePreviousUnpaid: boolean;
+export interface RemindersSummaryResponse {
+  filterDate: string | null;
   grandTotalPendingPaise: number;
-  contacts: EodContactSummary[];
+  contacts: ContactReminderSummary[];
 }
 
 export interface ReminderLogRecord {
@@ -83,5 +108,22 @@ export interface ReminderLogRecord {
   messageText: string;
   mode: ReminderMode;
   status: ReminderStatus;
+  externalMessageId: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+}
+
+export interface ScheduledReminderRecord {
+  id: number;
+  contactId: number | null;
+  recipientName: string;
+  recipientPhone: string;
+  totalOwedPaise: number;
+  messageText: string;
+  scheduledAt: string;
+  deliveryChannel: DeliveryChannel;
+  status: ScheduledReminderStatus;
+  errorMessage: string | null;
+  sentAt: string | null;
   createdAt: string;
 }

@@ -6,19 +6,22 @@ import { afterEach, describe, it } from "node:test";
 
 import { parseAmountToPaise } from "../src/lib/currency.ts";
 import {
+  createScheduledReminder,
   createTransaction,
   deleteTransaction,
   getDb,
   getSettings,
   insertReminderLog,
   listReminderLogs,
+  listScheduledReminders,
   markContactSharesPaid,
   resetDbForTests,
+  updateScheduledReminder,
   updateSettings,
   updateSharePaidStatus,
 } from "../src/lib/db.ts";
-import { getEodSummary } from "../src/lib/eod.ts";
 import { normalizePhoneNumber } from "../src/lib/phone.ts";
+import { getRemindersSummary } from "../src/lib/reminders.ts";
 import { computeTransactionShares } from "../src/lib/splits.ts";
 
 function useTempDb(): string {
@@ -65,7 +68,7 @@ describe("phone normalization", () => {
 describe("split calculations", () => {
   it("splits equal bills without losing paise on remainders", () => {
     const res = computeTransactionShares({
-      totalAmountPaise: 10000, // ₹100.00 across 3 people (me + 2 friends)
+      totalAmountPaise: 10000,
       section: "standard_split",
       splitMethod: "equal",
       includePayer: true,
@@ -126,8 +129,8 @@ describe("split calculations", () => {
   });
 });
 
-describe("SQLite ledger, EOD aggregation & reminder logs", () => {
-  it("aggregates unpaid balances per person across both sections, updates on paid toggles, and logs EOD reminders", () => {
+describe("SQLite ledger, immediate/scheduled reminders & logs", () => {
+  it("aggregates unpaid balances across both sections, supports Send Now and Date/Time scheduling, and updates on paid toggles", () => {
     const dir = useTempDb();
     tempDirs.push(dir);
     const db = getDb();
@@ -139,7 +142,7 @@ describe("SQLite ledger, EOD aggregation & reminder logs", () => {
     const updatedSettings = updateSettings({ userDisplayName: "Auxalus" }, db);
     assert.equal(updatedSettings.userDisplayName, "Auxalus");
 
-    // Standard Split: ₹900 dinner across Me + Rahul + Priya = ₹300 each
+    // Standard Split on Dec 15: ₹900 dinner across Me + Rahul + Priya = ₹300 each
     const tx1 = createTransaction(
       {
         description: "Team Lunch",
@@ -156,12 +159,12 @@ describe("SQLite ledger, EOD aggregation & reminder logs", () => {
       db,
     );
 
-    // Paid on Behalf: ₹250 cab covered 100% for Rahul
+    // Paid on Behalf on Dec 16: ₹250 cab covered 100% for Rahul
     const tx2 = createTransaction(
       {
         description: "Cab Ride",
         totalAmountPaise: 25000,
-        occurredAt: "2026-12-15T18:15",
+        occurredAt: "2026-12-16T00:15",
         section: "paid_on_behalf",
         splitMethod: "full_iou",
         includePayer: false,
@@ -170,11 +173,12 @@ describe("SQLite ledger, EOD aggregation & reminder logs", () => {
       db,
     );
 
-    const eod1 = getEodSummary({ targetDate: "2026-12-15" }, db);
-    assert.equal(eod1.contacts.length, 2);
-    assert.equal(eod1.grandTotalPendingPaise, 85000);
+    // All unpaid balances across dates & sections
+    const summaryAll = getRemindersSummary({}, db);
+    assert.equal(summaryAll.contacts.length, 2);
+    assert.equal(summaryAll.grandTotalPendingPaise, 85000);
 
-    const rahulSummary = eod1.contacts.find((c) => c.name === "Rahul")!;
+    const rahulSummary = summaryAll.contacts.find((c) => c.name === "Rahul")!;
     assert.equal(rahulSummary.totalPendingPaise, 55000);
     assert.equal(rahulSummary.items.length, 2);
     assert.match(rahulSummary.draftMessage, /Team Lunch \(Split\) — ₹300\.00/);
@@ -184,9 +188,38 @@ describe("SQLite ledger, EOD aggregation & reminder logs", () => {
     );
     assert.match(rahulSummary.draftMessage, /Total pending: ₹550\.00/);
 
+    // Date-filtered summary works when explicitly chosen
+    const summaryDec15 = getRemindersSummary({ filterDate: "2026-12-15" }, db);
+    assert.equal(summaryDec15.grandTotalPendingPaise, 60000);
+
+    // Schedule reminder for specific Date & Time
+    const scheduled = createScheduledReminder(
+      {
+        contactId: rahulSummary.contactId,
+        recipientName: rahulSummary.name,
+        recipientPhone: rahulSummary.phone,
+        totalOwedPaise: rahulSummary.totalPendingPaise,
+        messageText: rahulSummary.draftMessage,
+        scheduledAt: "2026-12-16T10:30",
+      },
+      db,
+    );
+    assert.equal(scheduled.status, "scheduled");
+    assert.equal(scheduled.scheduledAt, "2026-12-16T10:30");
+    assert.equal(listScheduledReminders(db).length, 1);
+
+    const sentScheduled = updateScheduledReminder(
+      scheduled.id,
+      { status: "sent" },
+      db,
+    );
+    assert.equal(sentScheduled.status, "sent");
+    assert.ok(sentScheduled.sentAt);
+
+    // Send Now / direct reminder logging
     const logEntry = insertReminderLog(
       {
-        targetDate: "2026-12-15",
+        targetDate: "2026-12-16",
         contactId: rahulSummary.contactId,
         recipientName: rahulSummary.name,
         recipientPhone: rahulSummary.phone,
@@ -204,19 +237,19 @@ describe("SQLite ledger, EOD aggregation & reminder logs", () => {
     const priyaShare = tx1.shares.find((s) => s.participantName === "Priya")!;
     updateSharePaidStatus(priyaShare.id, true, db);
 
-    const eod2 = getEodSummary({ targetDate: "2026-12-15" }, db);
-    assert.equal(eod2.contacts.length, 1);
-    assert.equal(eod2.grandTotalPendingPaise, 55000);
+    const summaryAfterToggle = getRemindersSummary({}, db);
+    assert.equal(summaryAfterToggle.contacts.length, 1);
+    assert.equal(summaryAfterToggle.grandTotalPendingPaise, 55000);
 
-    // Settle all of Rahul's shares for the day
+    // Settle all of Rahul's shares
     const settled = markContactSharesPaid(
-      { contactId: rahulSummary.contactId, targetDate: "2026-12-15" },
+      { contactId: rahulSummary.contactId },
       db,
     );
     assert.equal(settled, 2);
 
-    const eod3 = getEodSummary({ targetDate: "2026-12-15" }, db);
-    assert.equal(eod3.contacts.length, 0);
+    const summarySettled = getRemindersSummary({}, db);
+    assert.equal(summarySettled.contacts.length, 0);
 
     deleteTransaction(tx2.id, db);
   });

@@ -6,22 +6,24 @@ import { formatPaise } from "@/lib/currency";
 import type {
   AppSettings,
   ContactRecord,
-  EodSummaryResponse,
   ReminderLogRecord,
+  RemindersSummaryResponse,
+  ScheduledReminderRecord,
   TransactionRecord,
 } from "@/lib/types";
-import { EodPanel } from "./EodPanel";
+import { RemindersPanel } from "./RemindersPanel";
 import { SettingsPanel } from "./SettingsPanel";
 import { TransactionForm } from "./TransactionForm";
 import { TransactionList } from "./TransactionList";
 
-type TabId = "standard_split" | "paid_on_behalf" | "eod" | "settings";
+type TabId = "standard_split" | "paid_on_behalf" | "reminders" | "settings";
 
 interface ExptrackerAppProps {
   initialTransactions: TransactionRecord[];
   initialContacts: ContactRecord[];
-  initialEodSummary: EodSummaryResponse;
+  initialRemindersSummary: RemindersSummaryResponse;
   initialReminderLogs: ReminderLogRecord[];
+  initialScheduledReminders: ScheduledReminderRecord[];
   initialSettings: AppSettings;
   initialTodayDate: string;
   initialNowDateTime: string;
@@ -39,13 +41,13 @@ const TAB_DEFS: Array<{ id: TabId; label: string; titlePrefix: string }> = [
     titlePrefix: "Paid on Behalf IOUs",
   },
   {
-    id: "eod",
-    label: "EOD Summary & Google Messages",
-    titlePrefix: "End-of-Day Reminders",
+    id: "reminders",
+    label: "Payment Reminders & Messages",
+    titlePrefix: "Payment Reminders",
   },
   {
     id: "settings",
-    label: "Settings & Automation",
+    label: "Settings & Docker",
     titlePrefix: "Settings",
   },
 ];
@@ -53,8 +55,9 @@ const TAB_DEFS: Array<{ id: TabId; label: string; titlePrefix: string }> = [
 export function ExptrackerApp({
   initialTransactions,
   initialContacts,
-  initialEodSummary,
+  initialRemindersSummary,
   initialReminderLogs,
+  initialScheduledReminders,
   initialSettings,
   initialTodayDate,
   initialNowDateTime,
@@ -63,7 +66,7 @@ export function ExptrackerApp({
   const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({
     standard_split: null,
     paid_on_behalf: null,
-    eod: null,
+    reminders: null,
     settings: null,
   });
 
@@ -71,10 +74,13 @@ export function ExptrackerApp({
   const [transactions, setTransactions] =
     useState<TransactionRecord[]>(initialTransactions);
   const [contacts, setContacts] = useState<ContactRecord[]>(initialContacts);
-  const [eodSummary, setEodSummary] =
-    useState<EodSummaryResponse>(initialEodSummary);
+  const [remindersSummary, setRemindersSummary] =
+    useState<RemindersSummaryResponse>(initialRemindersSummary);
   const [reminderLogs, setReminderLogs] =
     useState<ReminderLogRecord[]>(initialReminderLogs);
+  const [scheduledReminders, setScheduledReminders] = useState<
+    ScheduledReminderRecord[]
+  >(initialScheduledReminders);
   const [settings, setSettings] = useState<AppSettings>(initialSettings);
   const [statusBanner, setStatusBanner] = useState<{
     text: string;
@@ -121,32 +127,32 @@ export function ExptrackerApp({
       }
     }
 
+    const activeScheduledCount = scheduledReminders.filter(
+      (s) => s.status === "scheduled",
+    ).length;
+
     return {
       standardUnpaidPaise,
       iouUnpaidPaise,
       totalUnpaidPaise: standardUnpaidPaise + iouUnpaidPaise,
       standardUnpaidCount,
       iouUnpaidCount,
+      activeScheduledCount,
     };
-  }, [transactions]);
+  }, [transactions, scheduledReminders]);
 
   function announce(text: string, isError = false) {
     setStatusBanner({ text, isError });
   }
 
-  async function refreshAll(
-    targetDate = eodSummary.targetDate,
-    includePrevious = eodSummary.includePreviousUnpaid,
-  ) {
-    const [txRes, contactsRes, eodRes] = await Promise.all([
+  async function refreshAll(filterDate = remindersSummary.filterDate) {
+    const query = filterDate
+      ? `?date=${encodeURIComponent(filterDate)}`
+      : "";
+    const [txRes, contactsRes, remindersRes] = await Promise.all([
       fetch("/api/transactions", { cache: "no-store" }),
       fetch("/api/contacts", { cache: "no-store" }),
-      fetch(
-        `/api/eod?date=${encodeURIComponent(
-          targetDate,
-        )}&includePrevious=${String(includePrevious)}`,
-        { cache: "no-store" },
-      ),
+      fetch(`/api/reminders${query}`, { cache: "no-store" }),
     ]);
 
     if (txRes.ok) {
@@ -157,13 +163,15 @@ export function ExptrackerApp({
       const data = (await contactsRes.json()) as { contacts: ContactRecord[] };
       setContacts(data.contacts);
     }
-    if (eodRes.ok) {
-      const data = (await eodRes.json()) as {
-        summary: EodSummaryResponse;
+    if (remindersRes.ok) {
+      const data = (await remindersRes.json()) as {
+        summary: RemindersSummaryResponse;
         logs: ReminderLogRecord[];
+        scheduled: ScheduledReminderRecord[];
       };
-      setEodSummary(data.summary);
+      setRemindersSummary(data.summary);
       setReminderLogs(data.logs);
+      setScheduledReminders(data.scheduled);
     }
   }
 
@@ -206,11 +214,8 @@ export function ExptrackerApp({
     announce("Transaction deleted.");
   }
 
-  async function handleChangeEodScope(
-    targetDate: string,
-    includePreviousUnpaid: boolean,
-  ) {
-    await refreshAll(targetDate, includePreviousUnpaid);
+  async function handleChangeFilterDate(filterDate: string | null) {
+    await refreshAll(filterDate);
   }
 
   async function handleSettleContact(contactId: number) {
@@ -218,8 +223,7 @@ export function ExptrackerApp({
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        targetDate: eodSummary.targetDate,
-        includePrevious: eodSummary.includePreviousUnpaid,
+        filterDate: remindersSummary.filterDate,
       }),
     });
     const payload = (await response.json()) as {
@@ -290,13 +294,13 @@ export function ExptrackerApp({
       <header className="app-header">
         <div className="brand-block">
           <div className="brand-mark" aria-hidden="true">
-            ₹
+            {settings.currencySymbol}
           </div>
           <div>
             <h1 className="brand-title">Exptracker</h1>
             <p className="brand-subtitle">
-              Daily expense splits, Paid-on-Behalf IOUs &amp; EOD Google
-              Messages reminders
+              Daily expense splits, Paid-on-Behalf IOUs &amp; Google Messages
+              reminders
             </p>
           </div>
         </div>
@@ -313,9 +317,9 @@ export function ExptrackerApp({
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => setActiveTab("eod")}
+            onClick={() => setActiveTab("reminders")}
           >
-            Review &amp; Send EOD ({eodSummary.contacts.length})
+            Send or Schedule Reminders ({remindersSummary.contacts.length})
           </button>
         </div>
       </header>
@@ -361,15 +365,17 @@ export function ExptrackerApp({
           </div>
 
           <div className="kpi-card">
-            <p className="kpi-label">EOD Reminders Pending</p>
-            <p className="kpi-value">{eodSummary.contacts.length} contact(s)</p>
+            <p className="kpi-label">Reminders &amp; Scheduled</p>
+            <p className="kpi-value">
+              {remindersSummary.contacts.length} contact(s)
+            </p>
             <p className="kpi-note">
+              {metrics.activeScheduledCount} scheduled •{" "}
               {formatPaise(
-                eodSummary.grandTotalPendingPaise,
+                remindersSummary.grandTotalPendingPaise,
                 settings.currencyCode,
                 settings.currencySymbol,
-              )}{" "}
-              for {eodSummary.targetDate}
+              )}
             </p>
           </div>
         </section>
@@ -399,8 +405,8 @@ export function ExptrackerApp({
                 ? metrics.standardUnpaidCount
                 : tab.id === "paid_on_behalf"
                   ? metrics.iouUnpaidCount
-                  : tab.id === "eod"
-                    ? eodSummary.contacts.length
+                  : tab.id === "reminders"
+                    ? remindersSummary.contacts.length
                     : null;
 
             return (
@@ -483,15 +489,17 @@ export function ExptrackerApp({
 
         <div
           role="tabpanel"
-          aria-labelledby={`${tabBaseId}-tab-eod`}
-          hidden={activeTab !== "eod"}
+          aria-labelledby={`${tabBaseId}-tab-reminders`}
+          hidden={activeTab !== "reminders"}
         >
-          {activeTab === "eod" && (
-            <EodPanel
-              summary={eodSummary}
+          {activeTab === "reminders" && (
+            <RemindersPanel
+              summary={remindersSummary}
               logs={reminderLogs}
+              scheduled={scheduledReminders}
+              defaultScheduleAt={initialNowDateTime}
               settings={settings}
-              onChangeScope={handleChangeEodScope}
+              onChangeFilterDate={handleChangeFilterDate}
               onSettleContact={handleSettleContact}
               onRefresh={() => refreshAll()}
               onAnnounce={announce}

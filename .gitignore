@@ -1,0 +1,20 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# Next.js
+/.next/
+/out/
+
+# Local SQLite database & Playwright Google Messages session profile
+/.data/
+*.db
+*.db-wal
+*.db-shm
+
+# Logs & OS
+npm-debug.log*
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts

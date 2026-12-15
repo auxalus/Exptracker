@@ -1,0 +1,14 @@
+services:
+  exptracker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: exptracker
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      EXPTRACKER_DB_PATH: /app/.data/exptracker.db
+    volumes:
+      - ./.data:/app/.data
+    restart: unless-stopped

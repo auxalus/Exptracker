@@ -6,6 +6,7 @@ export type ReminderMode =
   | "clipboard"
   | "deep_link"
   | "sms_uri"
+  | "whatsapp_qr"
   | "whatsapp_cloud"
   | "whatsapp_webhook"
   | "whatsapp_dry_run";
@@ -21,7 +22,11 @@ export type ScheduledReminderStatus =
 
 export type DeliveryChannel = "whatsapp" | "manual";
 
-export type WhatsAppProviderType = "dry_run" | "meta_cloud" | "webhook";
+export type WhatsAppProviderType =
+  | "baileys_qr"
+  | "meta_cloud"
+  | "webhook"
+  | "dry_run";
 
 export interface ContactRecord {
   id: number;

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { formatPaise, parseAmountToPaise } from "@/lib/currency";
@@ -25,6 +26,7 @@ interface TransactionFormProps {
   defaultOccurredAt: string;
   settings: AppSettings;
   contacts: ContactRecord[];
+  whatsappConnected?: boolean;
   onCreated: (tx: TransactionRecord) => void;
   onAnnounce: (message: string, isError?: boolean) => void;
 }
@@ -44,6 +46,7 @@ export function TransactionForm({
   defaultOccurredAt,
   settings,
   contacts,
+  whatsappConnected = false,
   onCreated,
   onAnnounce,
 }: TransactionFormProps) {
@@ -66,6 +69,7 @@ export function TransactionForm({
   const [splitMethod, setSplitMethod] = useState<SplitMethod>("equal");
   const [includePayer, setIncludePayer] = useState(true);
   const [notes, setNotes] = useState("");
+  const [sendWhatsAppNow, setSendWhatsAppNow] = useState(false);
   const [participants, setParticipants] = useState<ParticipantDraft[]>(() => [
     makeEmptyParticipant(`${baseFieldId}-p-0`),
   ]);
@@ -255,11 +259,17 @@ export function TransactionForm({
             percentage:
               splitMethod === "percentage" ? Number(p.percentage) : undefined,
           })),
+          sendWhatsAppNow,
         }),
       });
 
       const payload = (await response.json()) as {
         transaction?: TransactionRecord;
+        whatsappDispatch?: {
+          sentCount: number;
+          failedCount: number;
+          error?: string;
+        } | null;
         error?: string;
       };
 
@@ -268,17 +278,36 @@ export function TransactionForm({
       }
 
       onCreated(payload.transaction);
-      onAnnounce(
-        `Logged "${payload.transaction.description}" (${formatPaise(
-          payload.transaction.totalAmountPaise,
-          settings.currencyCode,
-          settings.currencySymbol,
-        )}).`,
+
+      const amountLabel = formatPaise(
+        payload.transaction.totalAmountPaise,
+        settings.currencyCode,
+        settings.currencySymbol,
       );
+      if (payload.whatsappDispatch) {
+        if (payload.whatsappDispatch.error && payload.whatsappDispatch.sentCount === 0) {
+          onAnnounce(
+            `Logged "${payload.transaction.description}" (${amountLabel}), but WhatsApp dispatch failed: ${payload.whatsappDispatch.error}`,
+            true,
+          );
+        } else {
+          onAnnounce(
+            `Logged "${payload.transaction.description}" (${amountLabel}) and sent ${payload.whatsappDispatch.sentCount} headless WhatsApp message(s)${
+              payload.whatsappDispatch.failedCount > 0
+                ? ` (${payload.whatsappDispatch.failedCount} failed)`
+                : ""
+            }.`,
+            payload.whatsappDispatch.failedCount > 0,
+          );
+        }
+      } else {
+        onAnnounce(`Logged "${payload.transaction.description}" (${amountLabel}).`);
+      }
 
       setDescription("");
       setTotalAmount("");
       setNotes("");
+      setSendWhatsAppNow(false);
       setParticipants([makeEmptyParticipant(nextUid())]);
     } catch (err) {
       const msg =
@@ -678,6 +707,30 @@ export function TransactionForm({
             {formError}
           </div>
         )}
+
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "0.5rem",
+          }}
+        >
+          <label className="checkbox-option">
+            <input
+              type="checkbox"
+              checked={sendWhatsAppNow}
+              onChange={(e) => setSendWhatsAppNow(e.target.checked)}
+            />
+            Send WhatsApp notification right away ({settings.whatsappProvider})
+          </label>
+          {!whatsappConnected && (
+            <Link href="/whatsapp" className="btn btn-secondary btn-sm">
+              Connect WhatsApp →
+            </Link>
+          )}
+        </div>
 
         <button
           type="submit"

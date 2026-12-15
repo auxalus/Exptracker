@@ -5,6 +5,7 @@ import {
   listReminderLogs,
   listScheduledReminders,
   listTransactions,
+  sanitizeSettingsForClient,
 } from "@/lib/db";
 import {
   getLocalNowDateTimeInput,
@@ -19,7 +20,7 @@ export default function HomePage() {
   const nowDateTime = getLocalNowDateTimeInput();
   const transactions = listTransactions();
   const contacts = listContacts();
-  const settings = getSettings();
+  const settings = sanitizeSettingsForClient(getSettings());
   const remindersSummary = getRemindersSummary();
   const reminderLogs = listReminderLogs(30);
   const scheduledReminders = listScheduledReminders();

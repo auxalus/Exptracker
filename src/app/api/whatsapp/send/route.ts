@@ -106,9 +106,13 @@ export async function POST(request: Request) {
     });
 
     if (!res.ok && (res.data.sentCount ?? 0) === 0) {
+      const detailedError =
+        res.data.error ??
+        res.data.results?.find((r) => r.error)?.error ??
+        "WhatsApp dispatch failed.";
       return NextResponse.json(
         {
-          error: res.data.error ?? "WhatsApp dispatch failed.",
+          error: detailedError,
           results: res.data.results ?? [],
         },
         { status: res.status || 502 },

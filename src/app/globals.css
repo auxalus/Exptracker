@@ -786,6 +786,31 @@ input[type="checkbox"] {
   border-color: var(--danger);
 }
 
+.floating-toast {
+  position: fixed;
+  inset-block-end: 1.25rem;
+  inset-inline-end: 1.25rem;
+  z-index: 900;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.85rem;
+  max-inline-size: min(460px, calc(100dvw - 2rem));
+  padding: 0.9rem 1rem;
+  border-radius: 0.85rem;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+  font-weight: 600;
+}
+
+.floating-toast.is-error {
+  background: var(--unpaid-soft);
+  color: var(--unpaid-text);
+  border-color: var(--danger);
+}
+
 /* Native <dialog> modal styling & backdrop scroll lock */
 dialog {
   padding: 0;

@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS reminder_logs (
   recipient_phone TEXT NOT NULL,
   total_owed_paise INTEGER NOT NULL,
   message_text TEXT NOT NULL,
-  mode TEXT NOT NULL CHECK (mode IN ('clipboard', 'deep_link', 'sms_uri', 'whatsapp_cloud', 'whatsapp_webhook', 'whatsapp_dry_run')),
+  mode TEXT NOT NULL CHECK (mode IN ('clipboard', 'deep_link', 'sms_uri', 'whatsapp_qr', 'whatsapp_cloud', 'whatsapp_webhook', 'whatsapp_dry_run')),
   status TEXT NOT NULL CHECK (status IN ('copied', 'sent', 'failed', 'skipped')),
   external_message_id TEXT,
   error_message TEXT,

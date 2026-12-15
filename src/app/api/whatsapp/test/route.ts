@@ -14,8 +14,12 @@ export async function POST(request: Request) {
 
     const res = await callWhatsAppService<{
       ok?: boolean;
+      connected?: boolean;
       provider?: string;
       externalMessageId?: string;
+      displayPhoneNumber?: string;
+      verifiedName?: string;
+      accountStatus?: string;
       message?: string;
       error?: string;
     }>("/test", {
@@ -25,7 +29,7 @@ export async function POST(request: Request) {
 
     if (!res.ok) {
       return NextResponse.json(
-        { error: res.data.error ?? "WhatsApp test failed." },
+        { error: res.data.error ?? "WhatsApp verification failed." },
         { status: res.status },
       );
     }
@@ -35,7 +39,9 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         error:
-          error instanceof Error ? error.message : "WhatsApp test failed.",
+          error instanceof Error
+            ? error.message
+            : "WhatsApp verification failed.",
       },
       { status: 502 },
     );

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { formatPaise } from "@/lib/currency";
@@ -11,8 +12,11 @@ import type {
   ScheduledReminderRecord,
   TransactionRecord,
 } from "@/lib/types";
-import { RemindersPanel } from "./RemindersPanel";
-import { SettingsPanel } from "./SettingsPanel";
+import {
+  RemindersPanel,
+  type WhatsAppServiceStatus,
+} from "./RemindersPanel";
+import { SettingsPanel, type ClientSettings } from "./SettingsPanel";
 import { TransactionForm } from "./TransactionForm";
 import { TransactionList } from "./TransactionList";
 
@@ -24,7 +28,7 @@ interface ExptrackerAppProps {
   initialRemindersSummary: RemindersSummaryResponse;
   initialReminderLogs: ReminderLogRecord[];
   initialScheduledReminders: ScheduledReminderRecord[];
-  initialSettings: AppSettings;
+  initialSettings: ClientSettings;
   initialTodayDate: string;
   initialNowDateTime: string;
 }
@@ -42,12 +46,12 @@ const TAB_DEFS: Array<{ id: TabId; label: string; titlePrefix: string }> = [
   },
   {
     id: "reminders",
-    label: "Payment Reminders & Messages",
-    titlePrefix: "Payment Reminders",
+    label: "Reminders & WhatsApp",
+    titlePrefix: "Reminders & WhatsApp",
   },
   {
     id: "settings",
-    label: "Settings & Docker",
+    label: "Settings & WhatsApp Service",
     titlePrefix: "Settings",
   },
 ];
@@ -81,7 +85,9 @@ export function ExptrackerApp({
   const [scheduledReminders, setScheduledReminders] = useState<
     ScheduledReminderRecord[]
   >(initialScheduledReminders);
-  const [settings, setSettings] = useState<AppSettings>(initialSettings);
+  const [settings, setSettings] = useState<ClientSettings>(initialSettings);
+  const [whatsappStatus, setWhatsappStatus] =
+    useState<WhatsAppServiceStatus | null>(null);
   const [statusBanner, setStatusBanner] = useState<{
     text: string;
     isError: boolean;
@@ -107,6 +113,22 @@ export function ExptrackerApp({
     }
   }, [themePref]);
 
+  async function refreshWhatsAppStatus() {
+    try {
+      const res = await fetch("/api/whatsapp/status", { cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as WhatsAppServiceStatus;
+        setWhatsappStatus(data);
+      }
+    } catch {
+      setWhatsappStatus({ reachable: false, error: "Unable to check status." });
+    }
+  }
+
+  useEffect(() => {
+    void refreshWhatsAppStatus();
+  }, []);
+
   const metrics = useMemo(() => {
     let standardUnpaidPaise = 0;
     let iouUnpaidPaise = 0;
@@ -128,7 +150,7 @@ export function ExptrackerApp({
     }
 
     const activeScheduledCount = scheduledReminders.filter(
-      (s) => s.status === "scheduled",
+      (s) => s.status === "scheduled" || s.status === "processing",
     ).length;
 
     return {
@@ -247,7 +269,7 @@ export function ExptrackerApp({
       body: JSON.stringify(patch),
     });
     const payload = (await response.json()) as {
-      settings?: AppSettings;
+      settings?: ClientSettings;
       error?: string;
     };
     if (!response.ok || !payload.settings) {
@@ -299,7 +321,7 @@ export function ExptrackerApp({
           <div>
             <h1 className="brand-title">Exptracker</h1>
             <p className="brand-subtitle">
-              Daily expense splits, Paid-on-Behalf IOUs &amp; Google Messages
+              Daily expense splits, Paid-on-Behalf IOUs &amp; headless WhatsApp
               reminders
             </p>
           </div>
@@ -314,12 +336,25 @@ export function ExptrackerApp({
             Theme: {themePref}
           </button>
 
+          <Link
+            href="/whatsapp"
+            className={
+              whatsappStatus?.reachable && whatsappStatus?.connected
+                ? "btn btn-secondary"
+                : "btn btn-primary"
+            }
+          >
+            {whatsappStatus?.reachable && whatsappStatus?.connected
+              ? "WhatsApp: Connected"
+              : "Connect WhatsApp"}
+          </Link>
+
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-secondary"
             onClick={() => setActiveTab("reminders")}
           >
-            Send or Schedule Reminders ({remindersSummary.contacts.length})
+            Reminders ({remindersSummary.contacts.length})
           </button>
         </div>
       </header>
@@ -365,20 +400,53 @@ export function ExptrackerApp({
           </div>
 
           <div className="kpi-card">
-            <p className="kpi-label">Reminders &amp; Scheduled</p>
+            <p className="kpi-label">WhatsApp Service &amp; Queue</p>
             <p className="kpi-value">
-              {remindersSummary.contacts.length} contact(s)
+              {!whatsappStatus?.reachable
+                ? "Offline"
+                : whatsappStatus.connected
+                  ? "Connected"
+                  : "Not Connected"}
             </p>
             <p className="kpi-note">
               {metrics.activeScheduledCount} scheduled •{" "}
-              {formatPaise(
-                remindersSummary.grandTotalPendingPaise,
-                settings.currencyCode,
-                settings.currencySymbol,
-              )}
+              {whatsappStatus?.provider ?? settings.whatsappProvider}
             </p>
           </div>
         </section>
+
+        {whatsappStatus !== null &&
+          (!whatsappStatus.reachable || !whatsappStatus.connected) && (
+            <div
+              className={`status-toast ${
+                !whatsappStatus.reachable ? "is-error" : ""
+              }`}
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "0.75rem",
+              }}
+            >
+              <div>
+                <strong>
+                  {!whatsappStatus.reachable
+                    ? "WhatsApp Service is Offline."
+                    : "WhatsApp is Not Connected Yet."}
+                </strong>{" "}
+                {!whatsappStatus.reachable
+                  ? "Start whatsapp-service or open the setup screen for instructions."
+                  : whatsappStatus.provider === "dry_run"
+                    ? "Currently in Dry-Run mode — scan your WhatsApp QR or connect a gateway to send live messages."
+                    : whatsappStatus.reason ??
+                      "Configure your WhatsApp provider credentials to start sending."}
+              </div>
+              <Link href="/whatsapp" className="btn btn-primary btn-sm">
+                Connect WhatsApp →
+              </Link>
+            </div>
+          )}
 
         <div
           aria-live="polite"
@@ -392,6 +460,24 @@ export function ExptrackerApp({
         >
           {statusBanner ? statusBanner.text : ""}
         </div>
+
+        {statusBanner && (
+          <div
+            className={`floating-toast ${
+              statusBanner.isError ? "is-error" : ""
+            }`}
+          >
+            <span>{statusBanner.text}</span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-label="Dismiss notification"
+              onClick={() => setStatusBanner(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         <div
           className="tablist"
@@ -421,7 +507,12 @@ export function ExptrackerApp({
                 className="tab-btn"
                 aria-selected={isSelected}
                 tabIndex={isSelected ? 0 : -1}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  if (tab.id === "reminders" || tab.id === "settings") {
+                    void refreshWhatsAppStatus();
+                  }
+                }}
                 onKeyDown={(e) => handleTabKeyDown(e, index)}
               >
                 <span>{tab.label}</span>
@@ -445,6 +536,9 @@ export function ExptrackerApp({
                 defaultOccurredAt={initialNowDateTime}
                 settings={settings}
                 contacts={contacts}
+                whatsappConnected={Boolean(
+                  whatsappStatus?.reachable && whatsappStatus?.connected,
+                )}
                 onCreated={handleTransactionCreated}
                 onAnnounce={announce}
               />
@@ -472,6 +566,9 @@ export function ExptrackerApp({
                 defaultOccurredAt={initialNowDateTime}
                 settings={settings}
                 contacts={contacts}
+                whatsappConnected={Boolean(
+                  whatsappStatus?.reachable && whatsappStatus?.connected,
+                )}
                 onCreated={handleTransactionCreated}
                 onAnnounce={announce}
               />
@@ -497,6 +594,7 @@ export function ExptrackerApp({
               summary={remindersSummary}
               logs={reminderLogs}
               scheduled={scheduledReminders}
+              whatsappStatus={whatsappStatus}
               defaultScheduleAt={initialNowDateTime}
               settings={settings}
               onChangeFilterDate={handleChangeFilterDate}
@@ -516,7 +614,10 @@ export function ExptrackerApp({
             <SettingsPanel
               settings={settings}
               contacts={contacts}
+              whatsappStatus={whatsappStatus}
               onSaveSettings={handleSaveSettings}
+              onRefreshWhatsAppStatus={refreshWhatsAppStatus}
+              onAnnounce={announce}
             />
           )}
         </div>

@@ -13,6 +13,7 @@ export async function GET() {
       status: string;
       provider: string;
       configured: boolean;
+      connected: boolean;
       reason: string | null;
       timestamp: string;
     }>("/health");
@@ -28,6 +29,7 @@ export async function GET() {
       serviceUrl: getWhatsAppServiceUrl(),
       status: "offline",
       configured: false,
+      connected: false,
       error:
         error instanceof Error
           ? error.message

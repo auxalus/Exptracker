@@ -3,21 +3,28 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Personal expense-splitting web app with Standard Split, Paid-on-Behalf IOU tracker, SQLite storage, and zero-automation EOD Google Messages clipboard/deep-link workflow.",
+  "description": "Personal expense-splitting web app with Standard Split, Paid-on-Behalf IOU tracker, SQLite storage, and a companion headless WhatsApp service.",
   "scripts": {
     "dev": "next dev --webpack -H 127.0.0.1",
+    "dev:whatsapp": "node whatsapp-service/src/server.ts",
+    "dev:all": "node scripts/dev-all.mjs",
     "build": "next build --webpack",
     "start": "next start -H 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
+    "@hapi/boom": "^10.0.1",
+    "@whiskeysockets/baileys": "^7.2.3",
     "next": "^16.0.0",
+    "pino": "^10.4.0",
+    "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "typescript": "^5.7.0"

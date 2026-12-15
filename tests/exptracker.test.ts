@@ -16,6 +16,7 @@ import {
   listScheduledReminders,
   markContactSharesPaid,
   resetDbForTests,
+  updateContact,
   updateScheduledReminder,
   updateSettings,
   updateSharePaidStatus,
@@ -252,5 +253,73 @@ describe("SQLite ledger, immediate/scheduled reminders & logs", () => {
     assert.equal(summarySettled.contacts.length, 0);
 
     deleteTransaction(tx2.id, db);
+  });
+
+  it("updates contact name/phone across shares and pending reminders and rejects duplicate phones", () => {
+    const dir = useTempDb();
+    tempDirs.push(dir);
+    const db = getDb();
+
+    createTransaction(
+      {
+        description: "Lunch Meals",
+        totalAmountPaise: 100000,
+        occurredAt: "2026-12-16T12:00",
+        section: "standard_split",
+        splitMethod: "equal",
+        includePayer: false,
+        participants: [
+          { name: "Rahul", phone: "9876543210" },
+          { name: "Priya", phone: "9876543211" },
+        ],
+      },
+      db,
+    );
+
+    const before = getRemindersSummary({}, db);
+    const rahul = before.contacts.find((c) => c.name === "Rahul")!;
+    assert.equal(rahul.phone, "+919876543210");
+
+    createScheduledReminder(
+      {
+        contactId: rahul.contactId,
+        recipientName: rahul.name,
+        recipientPhone: rahul.phone,
+        totalOwedPaise: rahul.totalPendingPaise,
+        messageText: rahul.draftMessage,
+        scheduledAt: "2026-12-16T18:00",
+      },
+      db,
+    );
+
+    assert.throws(
+      () =>
+        updateContact(
+          rahul.contactId,
+          { name: "Rahul", phone: "9876543211" },
+          db,
+        ),
+      /already/i,
+    );
+
+    const updated = updateContact(
+      rahul.contactId,
+      { name: "Rahul Sharma", phone: "9876500000" },
+      db,
+    );
+    assert.equal(updated.name, "Rahul Sharma");
+    assert.equal(updated.phone, "+919876500000");
+
+    const after = getRemindersSummary({}, db);
+    const rahulAfter = after.contacts.find(
+      (c) => c.contactId === rahul.contactId,
+    )!;
+    assert.equal(rahulAfter.name, "Rahul Sharma");
+    assert.equal(rahulAfter.phone, "+919876500000");
+
+    const scheduledAfter = listScheduledReminders(db);
+    assert.equal(scheduledAfter.length, 1);
+    assert.equal(scheduledAfter[0].recipientName, "Rahul Sharma");
+    assert.equal(scheduledAfter[0].recipientPhone, "+919876500000");
   });
 });

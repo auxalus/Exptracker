@@ -1,5 +1,6 @@
 import { formatPaise } from "../../src/lib/currency.ts";
 import type { AppSettings, ReminderMode } from "../../src/lib/types.ts";
+import { baileysManager } from "./baileysSession.ts";
 
 export interface WhatsAppSendRequest {
   recipientName: string;
@@ -14,10 +15,28 @@ export interface WhatsAppSendResult {
   externalMessageId: string;
 }
 
+export interface WhatsAppVerifyResult {
+  connected: boolean;
+  provider: AppSettings["whatsappProvider"];
+  message: string;
+  displayPhoneNumber?: string;
+  verifiedName?: string;
+  accountStatus?: string;
+}
+
 export function isProviderConfigured(settings: AppSettings): {
   configured: boolean;
   reason?: string;
 } {
+  if (settings.whatsappProvider === "baileys_qr") {
+    if (!baileysManager.isConnected()) {
+      return {
+        configured: false,
+        reason: "WhatsApp QR code has not been scanned yet.",
+      };
+    }
+    return { configured: true };
+  }
   if (settings.whatsappProvider === "dry_run") {
     return { configured: true };
   }
@@ -48,10 +67,116 @@ export function isProviderConfigured(settings: AppSettings): {
   return { configured: false, reason: "Unknown WhatsApp provider." };
 }
 
+export async function verifyProviderConnection(
+  settings: AppSettings,
+): Promise<WhatsAppVerifyResult> {
+  if (settings.whatsappProvider === "baileys_qr") {
+    const snap = baileysManager.getStatus();
+    if (!snap.connected) {
+      return {
+        connected: false,
+        provider: "baileys_qr",
+        message:
+          snap.lastError ??
+          "WhatsApp QR session is not connected yet. Scan the QR code on /whatsapp.",
+      };
+    }
+    return {
+      connected: true,
+      provider: "baileys_qr",
+      displayPhoneNumber: snap.connectedPhone ?? undefined,
+      verifiedName: snap.connectedName ?? undefined,
+      accountStatus: "CONNECTED",
+      message: `Connected to your WhatsApp account${
+        snap.connectedPhone ? ` (${snap.connectedPhone})` : ""
+      }.`,
+    };
+  }
+
+  if (settings.whatsappProvider === "dry_run") {
+    return {
+      connected: false,
+      provider: "dry_run",
+      message:
+        "Running in Dry-Run test mode. Connect WhatsApp QR, Meta Cloud API, or a Webhook Gateway to send live WhatsApp messages.",
+    };
+  }
+
+  const check = isProviderConfigured(settings);
+  if (!check.configured) {
+    throw new Error(check.reason ?? "WhatsApp provider is not configured.");
+  }
+
+  if (settings.whatsappProvider === "meta_cloud") {
+    const version = settings.whatsappMetaApiVersion || "v22.0";
+    const endpoint = `https://graph.facebook.com/${encodeURIComponent(version)}/${encodeURIComponent(settings.whatsappMetaPhoneNumberId)}?fields=display_phone_number,verified_name,status`;
+
+    const response = await fetch(endpoint, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${settings.whatsappMetaAccessToken}`,
+      },
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    const data = (await response.json().catch(() => ({}))) as {
+      display_phone_number?: string;
+      verified_name?: string;
+      status?: string;
+      error?: { message?: string };
+    };
+
+    if (!response.ok) {
+      throw new Error(
+        data.error?.message ??
+          `Meta Graph API verification failed with HTTP ${response.status}`,
+      );
+    }
+
+    return {
+      connected: true,
+      provider: "meta_cloud",
+      displayPhoneNumber: data.display_phone_number,
+      verifiedName: data.verified_name,
+      accountStatus: data.status,
+      message: `Connected to Meta WhatsApp Cloud API${
+        data.display_phone_number ? ` (${data.display_phone_number})` : ""
+      }.`,
+    };
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(settings.whatsappWebhookUrl);
+  } catch {
+    throw new Error("Webhook URL is not a valid URL.");
+  }
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    throw new Error("Webhook URL must start with http:// or https://.");
+  }
+
+  return {
+    connected: true,
+    provider: "webhook",
+    message: `Connected to Webhook Gateway (${parsedUrl.host}). Send a test message below to verify end-to-end delivery.`,
+  };
+}
+
 export async function sendViaProvider(
   req: WhatsAppSendRequest,
   settings: AppSettings,
 ): Promise<WhatsAppSendResult> {
+  if (settings.whatsappProvider === "baileys_qr") {
+    const externalMessageId = await baileysManager.sendText({
+      recipientPhone: req.recipientPhone,
+      message: req.message,
+    });
+    return {
+      provider: "baileys_qr",
+      mode: "whatsapp_qr",
+      externalMessageId,
+    };
+  }
   if (settings.whatsappProvider === "meta_cloud") {
     return sendViaMetaCloud(req, settings);
   }
@@ -138,7 +263,6 @@ function buildMetaTemplatePayload(
   const templateName = settings.whatsappMetaTemplateName.trim();
   const languageCode = settings.whatsappMetaTemplateLang.trim() || "en_US";
 
-  // Meta's built-in hello_world test template takes no parameters.
   if (templateName === "hello_world") {
     return {
       messaging_product: "whatsapp",
@@ -156,7 +280,9 @@ function buildMetaTemplatePayload(
     settings.currencyCode,
     settings.currencySymbol,
   );
-  const singleLineSummary = req.message.replace(/\s*\n+\s*/g, " | ").slice(0, 900);
+  const singleLineSummary = req.message
+    .replace(/\s*\n+\s*/g, " | ")
+    .slice(0, 900);
 
   return {
     messaging_product: "whatsapp",
@@ -216,7 +342,7 @@ async function sendViaWebhook(
   try {
     parsed = JSON.parse(rawText) as Record<string, unknown>;
   } catch {
-    // Non-JSON text body from custom gateway is acceptable on 2xx
+    // Non-JSON text body on 2xx
   }
 
   if (!response.ok) {

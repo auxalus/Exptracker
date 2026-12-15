@@ -1,33 +1,40 @@
 # Exptracker
 
-Personal expense-splitting web application with two distinct ledgers (**Standard Expense Splitter** and **Paid on Behalf 100% IOU Tracker**), local SQLite storage (`node:sqlite`), and a zero-automation Google Messages reminder workflow (**Send Now** or **Schedule for Date & Time**) built to run cleanly on your machine, in Docker, or in the cloud.
+Personal expense-splitting web application with two distinct ledgers (**Standard Expense Splitter** and **Paid on Behalf 100% IOU Tracker**), local SQLite storage (`node:sqlite`), and a companion **headless browserless WhatsApp service** (`whatsapp-service/`) supporting **Send Now**, **Auto-Send when logging an expense**, and **Scheduled Date & Time** dispatch.
 
-## Tech Stack
+## Architecture
 
-- **Frontend & API:** Next.js 16 (App Router, React 19, TypeScript, `output: "standalone"`)
-- **Database:** Built-in Node.js SQLite (`node:sqlite` `DatabaseSync`) stored in `.data/exptracker.db` (zero native C++ build dependencies)
-- **Google Messages Reminder Workflow:** 100% browser-automation-free — supports **Send Now** (guided queue with 1-click clipboard copy, `messages.google.com/web/conversations/new` links, and `sms:` links) and **Send at Date & Time** (persisted SQLite schedule queue with due alerts), plus delivery audit logs
+1. **Web App (`exptracker` — Next.js 16 on `127.0.0.1:3000`):**
+   - Standard Split (`Equal`, `Custom Amounts`, `Percentages`) & Paid on Behalf (`100% IOU`)
+   - Real-time Paid / Unpaid toggling per participant
+   - Payment Reminders tab (**Send Now** or **Send at Date & Time**), plus manual Google Messages / `sms:` / clipboard links
+2. **Companion Headless WhatsApp Service (`whatsapp-service/` on `127.0.0.1:3001`):**
+   - Built strictly on Node.js 26 built-ins (`node:http`, `node:sqlite`, `fetch`) with **zero browser dependencies**
+   - **Pluggable Providers:**
+     - `dry_run` (built-in safe testing)
+     - `meta_cloud` (Official Meta WhatsApp Business Cloud API via `graph.facebook.com`)
+     - `webhook` (Generic HTTP webhook gateway compatible with Evolution API, WAHA, n8n, or custom gateways)
+   - Polls shared SQLite `scheduled_reminders` every 15 seconds and dispatches due WhatsApp messages automatically
 
-## Local Run
+## Local Run (Both Services)
 
 ```bash
 npm install
-npm run dev
+npm run dev:all
 ```
 
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000).
+- Exptracker UI: `http://127.0.0.1:3000`
+- Headless WhatsApp Service: `http://127.0.0.1:3001/health`
 
 ## Docker / Cloud Run
-
-Run on this machine or any cloud server with Docker Compose (persists SQLite data in `./.data`):
 
 ```bash
 docker compose up -d --build
 ```
 
-Healthcheck endpoint: `GET /api/health`
+Both `exptracker` and `whatsapp-service` share `./.data:/app/.data` so SQLite persistence (`exptracker.db`) stays synchronized across restarts.
 
-## Verification
+## Tests & Build
 
 ```bash
 npm run typecheck

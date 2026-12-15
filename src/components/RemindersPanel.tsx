@@ -1,22 +1,38 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { formatPaise } from "@/lib/currency";
 import type {
   AppSettings,
   ContactReminderSummary,
+  DeliveryChannel,
   ReminderLogRecord,
   ReminderMode,
   ReminderStatus,
   RemindersSummaryResponse,
   ScheduledReminderRecord,
 } from "@/lib/types";
+import { ConfirmDialog } from "./ConfirmDialog";
+
+export interface WhatsAppServiceStatus {
+  reachable: boolean;
+  serviceUrl?: string;
+  provider?: string;
+  configured?: boolean;
+  connected?: boolean;
+  connectedPhone?: string | null;
+  connectedName?: string | null;
+  reason?: string | null;
+  error?: string;
+}
 
 interface RemindersPanelProps {
   summary: RemindersSummaryResponse;
   logs: ReminderLogRecord[];
   scheduled: ScheduledReminderRecord[];
+  whatsappStatus: WhatsAppServiceStatus | null;
   defaultScheduleAt: string;
   settings: AppSettings;
   onChangeFilterDate: (filterDate: string | null) => Promise<void>;
@@ -67,6 +83,7 @@ export function RemindersPanel({
   summary,
   logs,
   scheduled,
+  whatsappStatus,
   defaultScheduleAt,
   settings,
   onChangeFilterDate,
@@ -78,11 +95,27 @@ export function RemindersPanel({
   const scheduledCaptionId = useId();
   const logsCaptionId = useId();
   const queueTitleId = useId();
+  const editContactTitleId = useId();
   const queueDialogRef = useRef<HTMLDialogElement>(null);
+  const editContactDialogRef = useRef<HTMLDialogElement>(null);
 
   const [sendTiming, setSendTiming] = useState<"now" | "scheduled">("now");
+  const [deliveryChannel, setDeliveryChannel] =
+    useState<DeliveryChannel>("whatsapp");
   const [scheduledAt, setScheduledAt] = useState(defaultScheduleAt);
   const [nowMinute, setNowMinute] = useState(defaultScheduleAt);
+
+  const [confirmWhatsAppTarget, setConfirmWhatsAppTarget] = useState<{
+    contactIds?: number[];
+    scheduledReminderId?: number;
+    label: string;
+  } | null>(null);
+
+  const [editingContact, setEditingContact] = useState<{
+    id: number;
+    name: string;
+    phone: string;
+  } | null>(null);
 
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
   const [queueOpen, setQueueOpen] = useState(false);
@@ -108,15 +141,29 @@ export function RemindersPanel({
     }
   }, [queueOpen]);
 
+  useEffect(() => {
+    const dialog = editContactDialogRef.current;
+    if (!dialog) return;
+
+    if (editingContact !== null && !dialog.open) {
+      dialog.showModal();
+    } else if (editingContact === null && dialog.open) {
+      dialog.close();
+    }
+  }, [editingContact]);
+
   const activeQueueItem =
     queueOpen && queueItems.length > 0
       ? queueItems[Math.min(queueIndex, queueItems.length - 1)]
       : null;
 
-  const dueScheduledCount = useMemo(
+  const dueManualCount = useMemo(
     () =>
       scheduled.filter(
-        (item) => item.status === "scheduled" && item.scheduledAt <= nowMinute,
+        (item) =>
+          item.status === "scheduled" &&
+          item.deliveryChannel === "manual" &&
+          item.scheduledAt <= nowMinute,
       ).length,
     [scheduled, nowMinute],
   );
@@ -161,11 +208,96 @@ export function RemindersPanel({
     };
   }
 
-  function openQueue(items: QueueItem[]) {
+  function openManualQueue(items: QueueItem[]) {
     if (items.length === 0) return;
     setQueueItems(items);
     setQueueIndex(0);
     setQueueOpen(true);
+  }
+
+  async function handleSaveEditedContact(
+    event: React.FormEvent<HTMLFormElement>,
+  ) {
+    event.preventDefault();
+    if (!editingContact) return;
+
+    setBusyKey(`edit-contact-${editingContact.id}`);
+    try {
+      const response = await fetch(`/api/contacts/${editingContact.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: editingContact.name,
+          phone: editingContact.phone,
+        }),
+      });
+      const payload = (await response.json()) as {
+        contact?: { name: string; phone: string };
+        error?: string;
+      };
+      if (!response.ok || !payload.contact) {
+        throw new Error(payload.error ?? "Failed to update contact.");
+      }
+
+      setEditingContact(null);
+      await onRefresh();
+      onAnnounce(
+        `Updated contact "${payload.contact.name}" (${payload.contact.phone}).`,
+      );
+    } catch (err) {
+      onAnnounce(
+        err instanceof Error ? err.message : "Failed to update contact.",
+        true,
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleConfirmedWhatsAppSend() {
+    if (!confirmWhatsAppTarget) return;
+    setBusyKey("whatsapp-send");
+    try {
+      const response = await fetch("/api/whatsapp/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contactIds: confirmWhatsAppTarget.contactIds,
+          scheduledReminderId: confirmWhatsAppTarget.scheduledReminderId,
+          filterDate: summary.filterDate,
+        }),
+      });
+      const payload = (await response.json()) as {
+        sentCount?: number;
+        failedCount?: number;
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(payload.error ?? "Headless WhatsApp send failed.");
+      }
+
+      setConfirmWhatsAppTarget(null);
+      await onRefresh();
+      onAnnounce(
+        `Dispatched ${payload.sentCount ?? 0} headless WhatsApp message(s) via ${
+          whatsappStatus?.provider ?? settings.whatsappProvider
+        }${
+          payload.failedCount ? ` (${payload.failedCount} failed)` : ""
+        }.`,
+        (payload.failedCount ?? 0) > 0,
+      );
+    } catch (err) {
+      await onRefresh();
+      onAnnounce(
+        err instanceof Error
+          ? err.message
+          : "Failed to dispatch via headless WhatsApp.",
+        true,
+      );
+      setConfirmWhatsAppTarget(null);
+    } finally {
+      setBusyKey(null);
+    }
   }
 
   async function handleCopyPhone(item: QueueItem) {
@@ -233,6 +365,7 @@ export function RemindersPanel({
           scheduledAt,
           contactIds,
           filterDate: summary.filterDate,
+          deliveryChannel,
         }),
       });
       const payload = (await response.json()) as {
@@ -245,9 +378,9 @@ export function RemindersPanel({
 
       await onRefresh();
       onAnnounce(
-        `Scheduled ${payload.scheduled.length} reminder(s) for ${formatDateTimeLabel(
-          scheduledAt,
-        )}.`,
+        `Scheduled ${payload.scheduled.length} ${
+          deliveryChannel === "whatsapp" ? "headless WhatsApp" : "manual"
+        } reminder(s) for ${formatDateTimeLabel(scheduledAt)}.`,
       );
     } catch (err) {
       onAnnounce(
@@ -261,7 +394,7 @@ export function RemindersPanel({
 
   async function handleUpdateScheduledStatus(
     id: number,
-    status: "sent" | "cancelled",
+    status: "sent" | "cancelled" | "scheduled",
   ) {
     setBusyKey(`sched-upd-${id}`);
     try {
@@ -278,7 +411,9 @@ export function RemindersPanel({
       onAnnounce(
         status === "sent"
           ? "Scheduled reminder marked as sent."
-          : "Scheduled reminder cancelled.",
+          : status === "scheduled"
+            ? "Scheduled reminder re-queued for retry."
+            : "Scheduled reminder cancelled.",
       );
     } catch (err) {
       onAnnounce(
@@ -323,10 +458,60 @@ export function RemindersPanel({
 
   return (
     <div className="form-stack">
-      {dueScheduledCount > 0 && (
+      <div
+        className={`status-toast ${
+          whatsappStatus && (!whatsappStatus.reachable || !whatsappStatus.connected)
+            ? "is-error"
+            : ""
+        }`}
+        role="status"
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "0.75rem",
+        }}
+      >
+        <div>
+          {whatsappStatus?.reachable ? (
+            whatsappStatus.connected ? (
+              <>
+                <strong>Headless WhatsApp Connected</strong> — Active provider:{" "}
+                <code>
+                  {whatsappStatus.provider ?? settings.whatsappProvider}
+                </code>{" "}
+                (ready for automatic Send Now &amp; scheduled dispatch)
+              </>
+            ) : (
+              <>
+                <strong>WhatsApp Not Connected</strong> —{" "}
+                {whatsappStatus.provider === "dry_run"
+                  ? "Currently in Dry-Run test mode. Connect Meta Cloud API or a Webhook Gateway to send live messages."
+                  : whatsappStatus.reason ??
+                    "Provider credentials are not configured yet."}
+              </>
+            )
+          ) : (
+            <>
+              <strong>Headless WhatsApp Service Offline:</strong>{" "}
+              {whatsappStatus?.error ??
+                "Start whatsapp-service (npm run dev:all or Docker Compose) to send automatically without a browser."}
+            </>
+          )}
+        </div>
+
+        {(!whatsappStatus?.reachable || !whatsappStatus?.connected) && (
+          <Link href="/whatsapp" className="btn btn-primary btn-sm">
+            Connect WhatsApp →
+          </Link>
+        )}
+      </div>
+
+      {dueManualCount > 0 && (
         <div className="status-toast is-error" role="status">
-          You have {dueScheduledCount} scheduled reminder(s) due right now!
-          Review them under Scheduled Reminders below and click Send Now.
+          You have {dueManualCount} manual scheduled reminder(s) due right now!
+          Review them under Scheduled Reminders below.
         </div>
       )}
 
@@ -334,12 +519,14 @@ export function RemindersPanel({
         <div className="toolbar-row">
           <div>
             <h2 className="card-title">
-              Payment Reminders &amp; Google Messages
+              Payment Reminders — Headless WhatsApp &amp; Google Messages
             </h2>
             <p className="card-subtitle" style={{ marginBlockEnd: 0 }}>
-              Aggregates unpaid balances per person across Standard Split and
-              Paid on Behalf. Choose to <strong>Send Now</strong> or{" "}
-              <strong>Schedule for a Date &amp; Time</strong>.
+              Aggregates unpaid balances across Standard Split and Paid on
+              Behalf. Dispatch automatically via the headless{" "}
+              <code>whatsapp-service</code> (<strong>Send Now</strong> or{" "}
+              <strong>Schedule Date &amp; Time</strong>) or use manual Google
+              Messages / SMS links.
             </p>
           </div>
 
@@ -350,18 +537,36 @@ export function RemindersPanel({
               disabled={summary.contacts.length === 0}
               onClick={handleCopyAllDigest}
             >
-              Copy All Messages
+              Copy All
             </button>
 
             {sendTiming === "now" ? (
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={summary.contacts.length === 0}
-                onClick={() => openQueue(summary.contacts.map(toQueueItem))}
-              >
-                Send Now ({summary.contacts.length})
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={summary.contacts.length === 0}
+                  onClick={() =>
+                    openManualQueue(summary.contacts.map(toQueueItem))
+                  }
+                >
+                  Manual Messages Queue ({summary.contacts.length})
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={
+                    summary.contacts.length === 0 || busyKey === "whatsapp-send"
+                  }
+                  onClick={() =>
+                    setConfirmWhatsAppTarget({
+                      label: `all ${summary.contacts.length} unpaid contact(s)`,
+                    })
+                  }
+                >
+                  Send WhatsApp Now ({summary.contacts.length})
+                </button>
+              </>
             ) : (
               <button
                 type="button"
@@ -373,7 +578,9 @@ export function RemindersPanel({
               >
                 {busyKey === "sched-all"
                   ? "Scheduling..."
-                  : `Schedule Send (${summary.contacts.length})`}
+                  : `Schedule ${
+                      deliveryChannel === "whatsapp" ? "WhatsApp" : "Manual"
+                    } (${summary.contacts.length})`}
               </button>
             )}
           </div>
@@ -414,19 +621,45 @@ export function RemindersPanel({
           </fieldset>
 
           {sendTiming === "scheduled" && (
-            <div className="field" style={{ minInlineSize: "230px" }}>
-              <label htmlFor="schedule-datetime-input">
-                Send Date &amp; Time
-              </label>
-              <input
-                id="schedule-datetime-input"
-                type="datetime-local"
-                className="input"
-                style={{ minBlockSize: "40px" }}
-                value={scheduledAt}
-                onChange={(e) => setScheduledAt(e.target.value)}
-              />
-            </div>
+            <>
+              <fieldset style={{ padding: "0.45rem 0.75rem" }}>
+                <legend>Scheduled Channel</legend>
+                <div className="radio-group" style={{ marginBlockStart: 0 }}>
+                  <label className="radio-option">
+                    <input
+                      type="radio"
+                      name="deliveryChannel"
+                      checked={deliveryChannel === "whatsapp"}
+                      onChange={() => setDeliveryChannel("whatsapp")}
+                    />
+                    Auto WhatsApp
+                  </label>
+                  <label className="radio-option">
+                    <input
+                      type="radio"
+                      name="deliveryChannel"
+                      checked={deliveryChannel === "manual"}
+                      onChange={() => setDeliveryChannel("manual")}
+                    />
+                    Manual Queue
+                  </label>
+                </div>
+              </fieldset>
+
+              <div className="field" style={{ minInlineSize: "230px" }}>
+                <label htmlFor="schedule-datetime-input">
+                  Send Date &amp; Time
+                </label>
+                <input
+                  id="schedule-datetime-input"
+                  type="datetime-local"
+                  className="input"
+                  style={{ minBlockSize: "40px" }}
+                  value={scheduledAt}
+                  onChange={(e) => setScheduledAt(e.target.value)}
+                />
+              </div>
+            </>
           )}
 
           <div className="field" style={{ minInlineSize: "190px" }}>
@@ -440,9 +673,7 @@ export function RemindersPanel({
                 className="input"
                 style={{ minBlockSize: "40px" }}
                 value={summary.filterDate ?? ""}
-                onChange={(e) =>
-                  onChangeFilterDate(e.target.value || null)
-                }
+                onChange={(e) => onChangeFilterDate(e.target.value || null)}
               />
               {summary.filterDate && (
                 <button
@@ -493,7 +724,7 @@ export function RemindersPanel({
                   <th scope="col">Contact</th>
                   <th scope="col">Unpaid Items</th>
                   <th scope="col">Total Pending</th>
-                  <th scope="col">Drafted Google Message</th>
+                  <th scope="col">Drafted Message</th>
                   <th scope="col">Actions</th>
                 </tr>
               </thead>
@@ -565,15 +796,20 @@ export function RemindersPanel({
                             display: "flex",
                             flexDirection: "column",
                             gap: "0.45rem",
-                            minInlineSize: "180px",
+                            minInlineSize: "190px",
                           }}
                         >
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"
-                            onClick={() => openQueue([queueItem])}
+                            onClick={() =>
+                              setConfirmWhatsAppTarget({
+                                contactIds: [contact.contactId],
+                                label: `${contact.name} (${contact.phone})`,
+                              })
+                            }
                           >
-                            Send Now
+                            Send WhatsApp Now
                           </button>
                           <button
                             type="button"
@@ -589,13 +825,6 @@ export function RemindersPanel({
                             {busyKey === `sched-${contact.contactId}`
                               ? "Scheduling..."
                               : "Schedule Date/Time"}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => handleCopyPhone(queueItem)}
-                          >
-                            Copy Phone
                           </button>
                           <button
                             type="button"
@@ -630,6 +859,19 @@ export function RemindersPanel({
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
+                            onClick={() =>
+                              setEditingContact({
+                                id: contact.contactId,
+                                name: contact.name,
+                                phone: contact.phone,
+                              })
+                            }
+                          >
+                            Edit Name / Phone
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
                             onClick={() => onSettleContact(contact.contactId)}
                           >
                             Mark All Paid
@@ -650,8 +892,9 @@ export function RemindersPanel({
           Scheduled Reminders ({scheduled.length})
         </h2>
         <p className="card-subtitle">
-          Saved in SQLite for your chosen date &amp; time. Reminders highlight as{" "}
-          <strong>Due Now</strong> once their scheduled time arrives.
+          Items set to <strong>Auto WhatsApp</strong> are dispatched
+          automatically by <code>whatsapp-service</code> at the scheduled date
+          &amp; time without any browser open.
         </p>
 
         {scheduled.length === 0 ? (
@@ -675,6 +918,7 @@ export function RemindersPanel({
                 <tr>
                   <th scope="col">Recipient</th>
                   <th scope="col">Scheduled For</th>
+                  <th scope="col">Channel</th>
                   <th scope="col">Amount</th>
                   <th scope="col">Status</th>
                   <th scope="col">Actions</th>
@@ -695,6 +939,13 @@ export function RemindersPanel({
                           {formatDateTimeLabel(item.scheduledAt)}
                         </time>
                       </td>
+                      <td data-label="Channel">
+                        <span className="badge badge-split">
+                          {item.deliveryChannel === "whatsapp"
+                            ? "WhatsApp (Auto)"
+                            : "Manual"}
+                        </span>
+                      </td>
                       <td data-label="Amount">
                         {formatPaise(
                           item.totalOwedPaise,
@@ -707,18 +958,22 @@ export function RemindersPanel({
                           className={`badge ${
                             item.status === "sent"
                               ? "badge-paid"
-                              : item.status === "cancelled"
-                                ? "badge-split"
-                                : isDue
-                                  ? "badge-unpaid"
+                              : item.status === "failed" || isDue
+                                ? "badge-unpaid"
+                                : item.status === "cancelled"
+                                  ? "badge-split"
                                   : "badge-iou"
                           }`}
                         >
                           {isDue ? "Due Now" : item.status}
                         </span>
+                        {item.errorMessage && (
+                          <div className="field-hint">{item.errorMessage}</div>
+                        )}
                       </td>
                       <td data-label="Actions">
-                        {item.status === "scheduled" ? (
+                        {item.status === "scheduled" ||
+                        item.status === "failed" ? (
                           <div
                             style={{
                               display: "flex",
@@ -726,24 +981,41 @@ export function RemindersPanel({
                               gap: "0.4rem",
                             }}
                           >
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              onClick={() =>
-                                openQueue([
-                                  {
-                                    contactId: item.contactId,
-                                    name: item.recipientName,
-                                    phone: item.recipientPhone,
-                                    totalPendingPaise: item.totalOwedPaise,
-                                    draftMessage: item.messageText,
+                            {item.deliveryChannel === "whatsapp" ? (
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                onClick={() =>
+                                  setConfirmWhatsAppTarget({
                                     scheduledReminderId: item.id,
-                                  },
-                                ])
-                              }
-                            >
-                              Send Now
-                            </button>
+                                    label: `${item.recipientName} (${item.recipientPhone})`,
+                                  })
+                                }
+                              >
+                                {item.status === "failed"
+                                  ? "Retry WhatsApp"
+                                  : "Send Now"}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                onClick={() =>
+                                  openManualQueue([
+                                    {
+                                      contactId: item.contactId,
+                                      name: item.recipientName,
+                                      phone: item.recipientPhone,
+                                      totalPendingPaise: item.totalOwedPaise,
+                                      draftMessage: item.messageText,
+                                      scheduledReminderId: item.id,
+                                    },
+                                  ])
+                                }
+                              >
+                                Send Now
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
@@ -778,8 +1050,8 @@ export function RemindersPanel({
       <section className="card" aria-label="Reminder Delivery Logs">
         <h2 className="card-title">Recent Reminder Logs</h2>
         <p className="card-subtitle">
-          Tracks copied messages, Google Messages Web deep-links, SMS triggers,
-          and sent reminders in SQLite.
+          Tracks headless WhatsApp dispatches, clipboard copies, Google Messages
+          links, and SMS triggers in SQLite.
         </p>
 
         {logs.length === 0 ? (
@@ -823,13 +1095,23 @@ export function RemindersPanel({
                         className={`badge ${
                           log.status === "sent"
                             ? "badge-paid"
-                            : log.status === "skipped"
-                              ? "badge-iou"
-                              : "badge-split"
+                            : log.status === "failed"
+                              ? "badge-unpaid"
+                              : log.status === "skipped"
+                                ? "badge-iou"
+                                : "badge-split"
                         }`}
                       >
                         {log.status}
                       </span>
+                      {log.externalMessageId && (
+                        <div className="field-hint">
+                          ID: {log.externalMessageId}
+                        </div>
+                      )}
+                      {log.errorMessage && (
+                        <div className="field-hint">{log.errorMessage}</div>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -838,6 +1120,97 @@ export function RemindersPanel({
           </div>
         )}
       </section>
+
+      <ConfirmDialog
+        open={confirmWhatsAppTarget !== null}
+        title="Send via headless WhatsApp service?"
+        description={
+          confirmWhatsAppTarget
+            ? `Dispatch itemized reminder message(s) to ${
+                confirmWhatsAppTarget.label
+              } using provider "${
+                whatsappStatus?.provider ?? settings.whatsappProvider
+              }"?`
+            : ""
+        }
+        confirmLabel="Send WhatsApp"
+        busy={busyKey === "whatsapp-send"}
+        onConfirm={handleConfirmedWhatsAppSend}
+        onCancel={() => setConfirmWhatsAppTarget(null)}
+      />
+
+      <dialog
+        ref={editContactDialogRef}
+        aria-labelledby={editContactTitleId}
+        onCancel={(event) => {
+          event.preventDefault();
+          if (!busyKey) setEditingContact(null);
+        }}
+      >
+        {editingContact && (
+          <div className="dialog-body">
+            <h1 id={editContactTitleId} className="dialog-title">
+              Edit Contact Details
+            </h1>
+            <p className="card-subtitle" style={{ marginBlockEnd: "0.9rem" }}>
+              Updates the participant&apos;s name and WhatsApp number across
+              all linked expenses and reminders.
+            </p>
+            <form className="form-stack" onSubmit={handleSaveEditedContact}>
+              <div className="field">
+                <label htmlFor="edit-contact-name">Name</label>
+                <input
+                  id="edit-contact-name"
+                  className="input"
+                  required
+                  value={editingContact.name}
+                  onChange={(e) =>
+                    setEditingContact((prev) =>
+                      prev ? { ...prev, name: e.target.value } : null,
+                    )
+                  }
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="edit-contact-phone">
+                  Phone Number (with country code or 10 digits)
+                </label>
+                <input
+                  id="edit-contact-phone"
+                  type="tel"
+                  className="input"
+                  required
+                  value={editingContact.phone}
+                  onChange={(e) =>
+                    setEditingContact((prev) =>
+                      prev ? { ...prev, phone: e.target.value } : null,
+                    )
+                  }
+                />
+              </div>
+              <div className="dialog-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={busyKey !== null}
+                  onClick={() => setEditingContact(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={busyKey !== null}
+                >
+                  {busyKey?.startsWith("edit-contact-")
+                    ? "Saving..."
+                    : "Save Contact"}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+      </dialog>
 
       <dialog
         ref={queueDialogRef}
@@ -850,7 +1223,7 @@ export function RemindersPanel({
         {activeQueueItem && (
           <div className="dialog-body">
             <h1 id={queueTitleId} className="dialog-title">
-              Send Reminder ({queueIndex + 1} of {queueItems.length})
+              Manual Reminder ({queueIndex + 1} of {queueItems.length})
             </h1>
             <p className="card-subtitle" style={{ marginBlockEnd: "0.75rem" }}>
               <strong>{activeQueueItem.name}</strong> ({activeQueueItem.phone})

@@ -1,14 +1,44 @@
 services:
+  whatsapp-service:
+    build:
+      context: .
+      dockerfile: whatsapp-service/Dockerfile
+    container_name: exptracker-whatsapp
+    ports:
+      - "127.0.0.1:3001:3001"
+    environment:
+      NODE_ENV: production
+      EXPTRACKER_DB_PATH: /app/.data/exptracker.db
+      WHATSAPP_SERVICE_HOST: 0.0.0.0
+      WHATSAPP_SERVICE_PORT: 3001
+      WHATSAPP_POLL_INTERVAL_MS: "15000"
+      WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-}
+      WHATSAPP_META_PHONE_NUMBER_ID: ${WHATSAPP_META_PHONE_NUMBER_ID:-}
+      WHATSAPP_META_ACCESS_TOKEN: ${WHATSAPP_META_ACCESS_TOKEN:-}
+      WHATSAPP_META_TEMPLATE_NAME: ${WHATSAPP_META_TEMPLATE_NAME:-}
+      WHATSAPP_WEBHOOK_URL: ${WHATSAPP_WEBHOOK_URL:-}
+      WHATSAPP_WEBHOOK_AUTH_HEADER: ${WHATSAPP_WEBHOOK_AUTH_HEADER:-}
+      WHATSAPP_WEBHOOK_AUTH_VALUE: ${WHATSAPP_WEBHOOK_AUTH_VALUE:-}
+      WHATSAPP_SERVICE_SECRET: ${WHATSAPP_SERVICE_SECRET:-}
+    volumes:
+      - ./.data:/app/.data
+    restart: unless-stopped
+
   exptracker:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: exptracker
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       NODE_ENV: production
       EXPTRACKER_DB_PATH: /app/.data/exptracker.db
+      WHATSAPP_SERVICE_URL: http://whatsapp-service:3001
+      WHATSAPP_SERVICE_SECRET: ${WHATSAPP_SERVICE_SECRET:-}
     volumes:
       - ./.data:/app/.data
+    depends_on:
+      whatsapp-service:
+        condition: service_healthy
     restart: unless-stopped

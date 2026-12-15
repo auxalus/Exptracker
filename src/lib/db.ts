@@ -25,7 +25,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   currencySymbol: "₹",
   defaultCountryCode: "+91",
   userDisplayName: "Me",
-  whatsappProvider: "dry_run",
+  whatsappProvider: "baileys_qr",
   whatsappMetaPhoneNumberId: "",
   whatsappMetaApiVersion: "v22.0",
   whatsappMetaAccessToken: "",
@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS reminder_logs (
   recipient_phone TEXT NOT NULL,
   total_owed_paise INTEGER NOT NULL,
   message_text TEXT NOT NULL,
-  mode TEXT NOT NULL CHECK (mode IN ('clipboard', 'deep_link', 'sms_uri', 'whatsapp_cloud', 'whatsapp_webhook', 'whatsapp_dry_run')),
+  mode TEXT NOT NULL CHECK (mode IN ('clipboard', 'deep_link', 'sms_uri', 'whatsapp_qr', 'whatsapp_cloud', 'whatsapp_webhook', 'whatsapp_dry_run')),
   status TEXT NOT NULL CHECK (status IN ('copied', 'sent', 'failed', 'skipped')),
   external_message_id TEXT,
   error_message TEXT,
@@ -179,7 +179,8 @@ function migrateSchemaIfNeeded(db: DatabaseSync): void {
       .get() as { sql?: string } | undefined;
     return Boolean(
       t?.sql &&
-        (!t.sql.includes("whatsapp_cloud") ||
+        (!t.sql.includes("whatsapp_qr") ||
+          !t.sql.includes("whatsapp_cloud") ||
           !t.sql.includes("external_message_id")),
     );
   };
@@ -188,6 +189,14 @@ function migrateSchemaIfNeeded(db: DatabaseSync): void {
     db.exec("BEGIN IMMEDIATE");
     try {
       if (needsLogsMigration()) {
+        const cols = (
+          db.prepare("PRAGMA table_info(reminder_logs)").all() as Array<{
+            name: string;
+          }>
+        ).map((c) => c.name);
+        const hasExt = cols.includes("external_message_id");
+        const hasErr = cols.includes("error_message");
+
         db.exec(`
           CREATE TABLE reminder_logs_new (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -197,7 +206,7 @@ function migrateSchemaIfNeeded(db: DatabaseSync): void {
             recipient_phone TEXT NOT NULL,
             total_owed_paise INTEGER NOT NULL,
             message_text TEXT NOT NULL,
-            mode TEXT NOT NULL CHECK (mode IN ('clipboard', 'deep_link', 'sms_uri', 'whatsapp_cloud', 'whatsapp_webhook', 'whatsapp_dry_run')),
+            mode TEXT NOT NULL CHECK (mode IN ('clipboard', 'deep_link', 'sms_uri', 'whatsapp_qr', 'whatsapp_cloud', 'whatsapp_webhook', 'whatsapp_dry_run')),
             status TEXT NOT NULL CHECK (status IN ('copied', 'sent', 'failed', 'skipped')),
             external_message_id TEXT,
             error_message TEXT,
@@ -205,11 +214,15 @@ function migrateSchemaIfNeeded(db: DatabaseSync): void {
           );
           INSERT INTO reminder_logs_new (
             id, target_date, contact_id, recipient_name, recipient_phone,
-            total_owed_paise, message_text, mode, status, created_at
+            total_owed_paise, message_text, mode, status,
+            external_message_id, error_message, created_at
           )
           SELECT
             id, target_date, contact_id, recipient_name, recipient_phone,
-            total_owed_paise, message_text, mode, status, created_at
+            total_owed_paise, message_text, mode, status,
+            ${hasExt ? "external_message_id" : "NULL"},
+            ${hasErr ? "error_message" : "NULL"},
+            created_at
           FROM reminder_logs;
           DROP TABLE reminder_logs;
           ALTER TABLE reminder_logs_new RENAME TO reminder_logs;
@@ -326,9 +339,12 @@ export function getSettings(db = getDb()): AppSettings {
     DEFAULT_SETTINGS.whatsappProvider;
 
   const whatsappProvider: WhatsAppProviderType =
-    rawProvider === "meta_cloud" || rawProvider === "webhook"
+    rawProvider === "baileys_qr" ||
+    rawProvider === "meta_cloud" ||
+    rawProvider === "webhook" ||
+    rawProvider === "dry_run"
       ? rawProvider
-      : "dry_run";
+      : "baileys_qr";
 
   return {
     currencyCode: map.get("currency_code") ?? DEFAULT_SETTINGS.currencyCode,
@@ -420,10 +436,12 @@ export function updateSettings(
   }
   if (patch.whatsappProvider !== undefined) {
     const provider: WhatsAppProviderType =
+      patch.whatsappProvider === "baileys_qr" ||
       patch.whatsappProvider === "meta_cloud" ||
-      patch.whatsappProvider === "webhook"
+      patch.whatsappProvider === "webhook" ||
+      patch.whatsappProvider === "dry_run"
         ? patch.whatsappProvider
-        : "dry_run";
+        : "baileys_qr";
     stmt.run("whatsapp_provider", provider);
   }
   if (patch.whatsappMetaPhoneNumberId !== undefined) {
@@ -544,6 +562,79 @@ export function upsertContact(
     phone: row.phone,
     phoneNormalized: row.phone_normalized,
     createdAt: row.created_at,
+  };
+}
+
+export function updateContact(
+  contactId: number,
+  params: { name: string; phone: string },
+  db = getDb(),
+): ContactRecord {
+  const name = params.name.trim();
+  if (!name) {
+    throw new Error("Contact name is required.");
+  }
+
+  const existing = db
+    .prepare("SELECT id FROM contacts WHERE id = ?")
+    .get(contactId) as { id: number } | undefined;
+  if (!existing) {
+    throw new Error(`Contact #${contactId} not found.`);
+  }
+
+  const settings = getSettings(db);
+  const normalized = normalizePhoneNumber(
+    params.phone,
+    settings.defaultCountryCode,
+  );
+
+  const duplicate = db
+    .prepare("SELECT id FROM contacts WHERE phone_normalized = ? AND id != ?")
+    .get(normalized, contactId) as { id: number } | undefined;
+  if (duplicate) {
+    throw new Error(
+      `Another contact already uses phone number ${normalized}.`,
+    );
+  }
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare(
+      "UPDATE contacts SET name = ?, phone = ?, phone_normalized = ? WHERE id = ?",
+    ).run(name, normalized, normalized, contactId);
+
+    db.prepare(
+      "UPDATE transaction_shares SET participant_name = ?, participant_phone = ? WHERE contact_id = ?",
+    ).run(name, normalized, contactId);
+
+    db.prepare(
+      "UPDATE scheduled_reminders SET recipient_name = ?, recipient_phone = ? WHERE contact_id = ? AND status IN ('scheduled', 'failed')",
+    ).run(name, normalized, contactId);
+
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+
+  const updated = db
+    .prepare(
+      "SELECT id, name, phone, phone_normalized, created_at FROM contacts WHERE id = ?",
+    )
+    .get(contactId) as {
+    id: number;
+    name: string;
+    phone: string;
+    phone_normalized: string;
+    created_at: string;
+  };
+
+  return {
+    id: Number(updated.id),
+    name: updated.name,
+    phone: updated.phone,
+    phoneNormalized: updated.phone_normalized,
+    createdAt: updated.created_at,
   };
 }
 

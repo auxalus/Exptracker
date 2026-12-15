@@ -97,6 +97,7 @@ export async function POST(request: Request) {
           sentCount?: number;
           failedCount?: number;
           error?: string;
+          results?: Array<{ error?: string }>;
         }>("/send", {
           method: "POST",
           body: JSON.stringify({
@@ -128,10 +129,13 @@ export async function POST(request: Request) {
           }),
         });
 
+        const detailedError =
+          res.data.error ?? res.data.results?.find((r) => r.error)?.error;
+
         whatsappDispatch = {
           sentCount: res.data.sentCount ?? 0,
           failedCount: res.data.failedCount ?? 0,
-          error: res.data.error,
+          error: detailedError,
         };
       } catch (err) {
         whatsappDispatch = {

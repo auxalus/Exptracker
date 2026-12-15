@@ -1,13 +1,27 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 
-import type { AppSettings, ContactRecord } from "@/lib/types";
+import type {
+  AppSettings,
+  ContactRecord,
+  WhatsAppProviderType,
+} from "@/lib/types";
+import type { WhatsAppServiceStatus } from "./RemindersPanel";
+
+export type ClientSettings = AppSettings & {
+  hasMetaAccessToken?: boolean;
+  hasWebhookAuthValue?: boolean;
+};
 
 interface SettingsPanelProps {
-  settings: AppSettings;
+  settings: ClientSettings;
   contacts: ContactRecord[];
+  whatsappStatus: WhatsAppServiceStatus | null;
   onSaveSettings: (next: Partial<AppSettings>) => Promise<void>;
+  onRefreshWhatsAppStatus: () => Promise<void>;
+  onAnnounce: (message: string, isError?: boolean) => void;
 }
 
 const CURRENCY_PRESETS = [
@@ -20,7 +34,10 @@ const CURRENCY_PRESETS = [
 export function SettingsPanel({
   settings,
   contacts,
+  whatsappStatus,
   onSaveSettings,
+  onRefreshWhatsAppStatus,
+  onAnnounce,
 }: SettingsPanelProps) {
   const [currencyCode, setCurrencyCode] = useState(settings.currencyCode);
   const [currencySymbol, setCurrencySymbol] = useState(settings.currencySymbol);
@@ -30,7 +47,32 @@ export function SettingsPanel({
   const [userDisplayName, setUserDisplayName] = useState(
     settings.userDisplayName,
   );
+
+  const [whatsappProvider, setWhatsappProvider] =
+    useState<WhatsAppProviderType>(settings.whatsappProvider);
+  const [metaPhoneId, setMetaPhoneId] = useState(
+    settings.whatsappMetaPhoneNumberId,
+  );
+  const [metaApiVersion, setMetaApiVersion] = useState(
+    settings.whatsappMetaApiVersion,
+  );
+  const [metaAccessToken, setMetaAccessToken] = useState("");
+  const [metaTemplateName, setMetaTemplateName] = useState(
+    settings.whatsappMetaTemplateName,
+  );
+  const [metaTemplateLang, setMetaTemplateLang] = useState(
+    settings.whatsappMetaTemplateLang,
+  );
+
+  const [webhookUrl, setWebhookUrl] = useState(settings.whatsappWebhookUrl);
+  const [webhookAuthHeader, setWebhookAuthHeader] = useState(
+    settings.whatsappWebhookAuthHeader,
+  );
+  const [webhookAuthValue, setWebhookAuthValue] = useState("");
+
+  const [testPhone, setTestPhone] = useState("");
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -41,19 +83,62 @@ export function SettingsPanel({
         currencySymbol,
         defaultCountryCode,
         userDisplayName,
+        whatsappProvider,
+        whatsappMetaPhoneNumberId: metaPhoneId,
+        whatsappMetaApiVersion: metaApiVersion,
+        whatsappMetaAccessToken: metaAccessToken,
+        whatsappMetaTemplateName: metaTemplateName,
+        whatsappMetaTemplateLang: metaTemplateLang,
+        whatsappWebhookUrl: webhookUrl,
+        whatsappWebhookAuthHeader: webhookAuthHeader,
+        whatsappWebhookAuthValue: webhookAuthValue,
       });
+      setMetaAccessToken("");
+      setWebhookAuthValue("");
+      await onRefreshWhatsAppStatus();
     } finally {
       setSaving(false);
     }
   }
 
+  async function handleTestWhatsApp() {
+    setTesting(true);
+    try {
+      const response = await fetch("/api/whatsapp/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipientPhone: testPhone.trim() || undefined,
+        }),
+      });
+      const payload = (await response.json()) as {
+        message?: string;
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(payload.error ?? "WhatsApp service test failed.");
+      }
+      await onRefreshWhatsAppStatus();
+      onAnnounce(payload.message ?? "WhatsApp service test succeeded.");
+    } catch (err) {
+      onAnnounce(
+        err instanceof Error ? err.message : "WhatsApp test failed.",
+        true,
+      );
+    } finally {
+      setTesting(false);
+    }
+  }
+
   return (
     <div className="split-workspace">
-      <section className="card" aria-label="Application Settings">
-        <h2 className="card-title">Settings &amp; Regional Defaults</h2>
+      <section className="card" aria-label="Settings and WhatsApp Provider">
+        <h2 className="card-title">
+          Regional Defaults &amp; Headless WhatsApp Service
+        </h2>
         <p className="card-subtitle">
-          Stored locally in SQLite inside the persistent <code>.data/</code>{" "}
-          volume. Applies to new splits and phone normalization.
+          Stored in shared SQLite (<code>.data/exptracker.db</code>) or
+          overridden via environment variables in Docker Compose.
         </p>
 
         <form className="form-stack" onSubmit={handleSubmit}>
@@ -114,6 +199,164 @@ export function SettingsPanel({
             />
           </div>
 
+          <fieldset>
+            <legend>Pluggable Headless WhatsApp Provider</legend>
+            <div className="radio-group">
+              <label className="radio-option">
+                <input
+                  type="radio"
+                  name="waProvider"
+                  checked={whatsappProvider === "baileys_qr"}
+                  onChange={() => setWhatsappProvider("baileys_qr")}
+                />
+                Personal WhatsApp (QR Mirror)
+              </label>
+              <label className="radio-option">
+                <input
+                  type="radio"
+                  name="waProvider"
+                  checked={whatsappProvider === "dry_run"}
+                  onChange={() => setWhatsappProvider("dry_run")}
+                />
+                Dry-Run (Safe Test)
+              </label>
+              <label className="radio-option">
+                <input
+                  type="radio"
+                  name="waProvider"
+                  checked={whatsappProvider === "meta_cloud"}
+                  onChange={() => setWhatsappProvider("meta_cloud")}
+                />
+                Meta Cloud API (Official)
+              </label>
+              <label className="radio-option">
+                <input
+                  type="radio"
+                  name="waProvider"
+                  checked={whatsappProvider === "webhook"}
+                  onChange={() => setWhatsappProvider("webhook")}
+                />
+                Generic Webhook Gateway
+              </label>
+            </div>
+          </fieldset>
+
+          {whatsappProvider === "meta_cloud" && (
+            <div className="form-stack">
+              <div className="form-row-2">
+                <div className="field">
+                  <label htmlFor="meta-phone-id">Meta Phone Number ID</label>
+                  <input
+                    id="meta-phone-id"
+                    className="input"
+                    placeholder="e.g. 123456789012345"
+                    value={metaPhoneId}
+                    onChange={(e) => setMetaPhoneId(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="meta-api-ver">Graph API Version</label>
+                  <input
+                    id="meta-api-ver"
+                    className="input"
+                    value={metaApiVersion}
+                    onChange={(e) => setMetaApiVersion(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="field">
+                <label htmlFor="meta-access-token">
+                  Meta Permanent / System Access Token{" "}
+                  {settings.hasMetaAccessToken ? "(Saved)" : ""}
+                </label>
+                <input
+                  id="meta-access-token"
+                  type="password"
+                  className="input"
+                  placeholder={
+                    settings.hasMetaAccessToken
+                      ? "Leave blank to keep existing saved token"
+                      : "Paste Meta Graph API bearer token"
+                  }
+                  value={metaAccessToken}
+                  onChange={(e) => setMetaAccessToken(e.target.value)}
+                />
+              </div>
+
+              <div className="form-row-2">
+                <div className="field">
+                  <label htmlFor="meta-tpl-name">
+                    Template Name (optional)
+                  </label>
+                  <input
+                    id="meta-tpl-name"
+                    className="input"
+                    placeholder="Blank = free-form text (24h window)"
+                    value={metaTemplateName}
+                    onChange={(e) => setMetaTemplateName(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="meta-tpl-lang">Template Language</label>
+                  <input
+                    id="meta-tpl-lang"
+                    className="input"
+                    value={metaTemplateLang}
+                    onChange={(e) => setMetaTemplateLang(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {whatsappProvider === "webhook" && (
+            <div className="form-stack">
+              <div className="field">
+                <label htmlFor="webhook-url">Gateway Webhook URL</label>
+                <input
+                  id="webhook-url"
+                  type="url"
+                  className="input"
+                  placeholder="https://your-gateway.example.com/send-whatsapp"
+                  value={webhookUrl}
+                  onChange={(e) => setWebhookUrl(e.target.value)}
+                />
+              </div>
+
+              <div className="form-row-2">
+                <div className="field">
+                  <label htmlFor="webhook-auth-header">Auth Header Name</label>
+                  <input
+                    id="webhook-auth-header"
+                    className="input"
+                    placeholder="Authorization or apikey"
+                    value={webhookAuthHeader}
+                    onChange={(e) => setWebhookAuthHeader(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="webhook-auth-val">
+                    Auth Header Value{" "}
+                    {settings.hasWebhookAuthValue ? "(Saved)" : ""}
+                  </label>
+                  <input
+                    id="webhook-auth-val"
+                    type="password"
+                    className="input"
+                    placeholder={
+                      settings.hasWebhookAuthValue
+                        ? "Leave blank to keep saved secret"
+                        : "Bearer <token> or API key"
+                    }
+                    value={webhookAuthValue}
+                    onChange={(e) => setWebhookAuthValue(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
           <button type="submit" className="btn btn-primary" disabled={saving}>
             {saving ? "Saving settings..." : "Save Settings"}
           </button>
@@ -121,47 +364,69 @@ export function SettingsPanel({
       </section>
 
       <div className="form-stack">
-        <section className="card" aria-label="Docker and Cloud Deployment">
+        <section className="card" aria-label="WhatsApp Service Diagnostics">
           <h2 className="card-title">
-            Docker &amp; Cloud Deployment (No Browser Automation)
+            Companion WhatsApp Service Status
           </h2>
           <p className="card-subtitle">
-            Exptracker runs as a single self-contained Next.js + SQLite server
-            with zero headless browser dependencies or remote debugging flags.
+            Runs alongside Exptracker on port <code>3001</code> (shared Docker
+            network in Compose) with a 15-second scheduled reminder dispatcher.
           </p>
 
-          <div className="field-hint">
-            1. Run locally or on any cloud VM with Docker Compose:
+          <div
+            className={`status-toast ${
+              whatsappStatus && !whatsappStatus.reachable ? "is-error" : ""
+            }`}
+          >
+            {whatsappStatus?.reachable
+              ? `Online (${whatsappStatus.serviceUrl}) — Provider: ${whatsappStatus.provider}`
+              : whatsappStatus?.error ?? "Offline"}
           </div>
-          <pre className="code-block">docker compose up -d --build</pre>
 
-          <div className="field-hint">
-            2. Persistent SQLite database volume mount &amp; health endpoint:
+          <div className="form-stack">
+            <div className="field">
+              <label htmlFor="wa-test-phone">
+                Test Recipient Phone (optional)
+              </label>
+              <input
+                id="wa-test-phone"
+                type="tel"
+                className="input"
+                placeholder="Leave blank to test service config only, or enter +91..."
+                value={testPhone}
+                onChange={(e) => setTestPhone(e.target.value)}
+              />
+            </div>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={testing}
+                onClick={handleTestWhatsApp}
+              >
+                {testing ? "Testing..." : "Test WhatsApp Service"}
+              </button>
+              <Link href="/whatsapp" className="btn btn-primary">
+                Open Connect WhatsApp Screen →
+              </Link>
+            </div>
           </div>
+        </section>
+
+        <section className="card" aria-label="Docker Compose Architecture">
+          <h2 className="card-title">
+            Docker Compose (Exptracker + Headless WhatsApp)
+          </h2>
           <pre className="code-block">
-            EXPTRACKER_DB_PATH=/app/.data/exptracker.db{"\n"}GET /api/health
+            docker compose up -d --build{"\n"}
+            # Local dev (both services on localhost):{"\n"}
+            npm run dev:all
           </pre>
-
-          <div className="field-hint">
-            3. Google Messages Workflow:
-          </div>
-          <p className="field-hint" style={{ marginBlockStart: "0.25rem" }}>
-            Open the <strong>Payment Reminders &amp; Messages</strong> tab,
-            choose <strong>Send Now</strong> or schedule a{" "}
-            <strong>Date &amp; Time</strong>, copy the phone number and
-            pre-formatted itemized message, and paste directly into your active{" "}
-            <code>messages.google.com/web</code> browser tab (or tap{" "}
-            <strong>Open SMS App</strong> on mobile/Continuity).
-          </p>
         </section>
 
         <section className="card" aria-label="Saved Contacts Directory">
           <h2 className="card-title">Saved Contacts ({contacts.length})</h2>
-          <p className="card-subtitle">
-            Automatically built as you log transactions; deduplicated by
-            normalized phone number.
-          </p>
-
           {contacts.length === 0 ? (
             <p className="field-hint">
               No contacts saved yet. Add a participant when logging an expense.

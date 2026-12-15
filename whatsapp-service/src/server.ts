@@ -9,8 +9,13 @@ import {
   updateScheduledReminder,
 } from "../../src/lib/db.ts";
 import { getLocalNowDateTimeInput } from "../../src/lib/reminders.ts";
-import type { ReminderMode } from "../../src/lib/types.ts";
-import { isProviderConfigured, sendViaProvider } from "./providers.ts";
+import type { ReminderMode, WhatsAppProviderType } from "../../src/lib/types.ts";
+import { baileysManager } from "./baileysSession.ts";
+import {
+  isProviderConfigured,
+  sendViaProvider,
+  verifyProviderConnection,
+} from "./providers.ts";
 
 export interface DispatchItemInput {
   contactId?: number | null;
@@ -40,9 +45,8 @@ async function readJsonBody<T>(req: http.IncomingMessage): Promise<T> {
   return JSON.parse(text) as T;
 }
 
-function defaultModeForProvider(
-  provider: "dry_run" | "meta_cloud" | "webhook",
-): ReminderMode {
+function defaultModeForProvider(provider: WhatsAppProviderType): ReminderMode {
+  if (provider === "baileys_qr") return "whatsapp_qr";
   if (provider === "meta_cloud") return "whatsapp_cloud";
   if (provider === "webhook") return "whatsapp_webhook";
   return "whatsapp_dry_run";
@@ -232,12 +236,19 @@ export function createWhatsAppServer(): http.Server {
         db.prepare("SELECT 1 AS ok").get();
         const settings = getSettings(db);
         const status = isProviderConfigured(settings);
+        const qrSnap = baileysManager.getStatus();
+        const connected =
+          status.configured && settings.whatsappProvider !== "dry_run";
         sendJson(res, 200, {
           status: "ok",
           service: "whatsapp-service",
           database: "sqlite",
           provider: settings.whatsappProvider,
           configured: status.configured,
+          connected,
+          connectedPhone: qrSnap.connectedPhone,
+          connectedName: qrSnap.connectedName,
+          qrState: qrSnap.state,
           reason: status.reason ?? null,
           timestamp: new Date().toISOString(),
         });
@@ -252,6 +263,44 @@ export function createWhatsAppServer(): http.Server {
 
     if (!isAuthorized(req)) {
       sendJson(res, 401, { error: "Unauthorized" });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/qr/status") {
+      sendJson(res, 200, baileysManager.getStatus());
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/qr/start") {
+      try {
+        const body = await readJsonBody<{ restart?: boolean }>(req);
+        const snap = await baileysManager.startSession({
+          forceRestart: Boolean(body.restart),
+        });
+        sendJson(res, 200, snap);
+      } catch (error) {
+        sendJson(res, 500, {
+          error:
+            error instanceof Error
+              ? error.message
+              : "Failed to start WhatsApp QR session",
+        });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/qr/logout") {
+      try {
+        const snap = await baileysManager.logout();
+        sendJson(res, 200, snap);
+      } catch (error) {
+        sendJson(res, 500, {
+          error:
+            error instanceof Error
+              ? error.message
+              : "Failed to disconnect WhatsApp session",
+        });
+      }
       return;
     }
 
@@ -325,10 +374,10 @@ export function createWhatsAppServer(): http.Server {
           return;
         }
 
+        const verified = await verifyProviderConnection(settings);
         sendJson(res, 200, {
           ok: true,
-          provider: settings.whatsappProvider,
-          message: `WhatsApp service is healthy and configured for "${settings.whatsappProvider}".`,
+          ...verified,
         });
       } catch (error) {
         sendJson(res, 502, {
@@ -372,8 +421,14 @@ if (isExecutedDirectly()) {
   const host = process.env.WHATSAPP_SERVICE_HOST?.trim() || "127.0.0.1";
   const pollIntervalMs = Number(process.env.WHATSAPP_POLL_INTERVAL_MS || 15_000);
 
-  // Ensure DB schema & settings are initialized on startup
-  getDb();
+  // Ensure DB schema & settings are initialized on startup, then restore saved QR session if present
+  const db = getDb();
+  const initialSettings = getSettings(db);
+  if (initialSettings.whatsappProvider === "baileys_qr") {
+    void baileysManager.restoreIfPaired().catch((err) => {
+      console.error("[whatsapp-service] Failed to restore QR session:", err);
+    });
+  }
 
   const server = createWhatsAppServer();
   let ticking = false;

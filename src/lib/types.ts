@@ -77,6 +77,55 @@ export interface AppSettings {
   whatsappWebhookUrl: string;
   whatsappWebhookAuthHeader: string;
   whatsappWebhookAuthValue: string;
+  googleClientId: string;
+  googleClientSecret: string;
+  googleRedirectUri: string;
+  googleConnectedEmail: string;
+  googleAccessToken: string;
+  googleRefreshToken: string;
+  googleTokenExpiresAt: string;
+  googleLastSyncedAt: string;
+}
+
+export type ClientSettings = Omit<
+  AppSettings,
+  | "whatsappMetaAccessToken"
+  | "whatsappWebhookAuthValue"
+  | "googleClientSecret"
+  | "googleAccessToken"
+  | "googleRefreshToken"
+> & {
+  whatsappMetaAccessToken: string;
+  whatsappWebhookAuthValue: string;
+  googleClientSecret: string;
+  googleAccessToken: string;
+  googleRefreshToken: string;
+  hasMetaAccessToken: boolean;
+  hasWebhookAuthValue: boolean;
+  hasGoogleClientSecret: boolean;
+  googleConnected: boolean;
+};
+
+export interface ParsedContactCandidate {
+  name: string;
+  phoneNormalized: string;
+  rawPhone: string;
+  source: "csv" | "vcf" | "google";
+  alreadyExists: boolean;
+  existingName: string | null;
+}
+
+export interface SkippedContactEntry {
+  name: string;
+  rawPhone: string;
+  reason: string;
+}
+
+export interface ContactImportPreview {
+  format: "csv" | "vcf" | "google";
+  totalRowsRead: number;
+  ready: ParsedContactCandidate[];
+  skipped: SkippedContactEntry[];
 }
 
 export interface ReminderItemSummary {

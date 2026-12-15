@@ -36,6 +36,9 @@ services:
       EXPTRACKER_DB_PATH: /app/.data/exptracker.db
       WHATSAPP_SERVICE_URL: http://whatsapp-service:3001
       WHATSAPP_SERVICE_SECRET: ${WHATSAPP_SERVICE_SECRET:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-}
     volumes:
       - ./.data:/app/.data
     depends_on:

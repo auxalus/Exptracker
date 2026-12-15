@@ -8,9 +8,11 @@ Personal expense-splitting web application with two distinct ledgers (**Standard
    - Standard Split (`Equal`, `Custom Amounts`, `Percentages`) & Paid on Behalf (`100% IOU`)
    - Real-time Paid / Unpaid toggling per participant
    - Payment Reminders tab (**Send Now** or **Send at Date & Time**), plus manual Google Messages / `sms:` / clipboard links
+   - **Contacts & Google Sync** tab: upload `.vcf` (vCard) or `.csv` contact lists locally, or connect your Google Account via OAuth 2.0 + Google People API (`contacts.readonly`)
 2. **Companion Headless WhatsApp Service (`whatsapp-service/` on `127.0.0.1:3001`):**
-   - Built strictly on Node.js 26 built-ins (`node:http`, `node:sqlite`, `fetch`) with **zero browser dependencies**
+   - Built strictly on Node.js 26 (`node:http`, `node:sqlite`, `fetch`, `@whiskeysockets/baileys`) with **zero browser dependencies**
    - **Pluggable Providers:**
+     - `baileys_qr` (headless WhatsApp Web QR mirroring via `/whatsapp` screen)
      - `dry_run` (built-in safe testing)
      - `meta_cloud` (Official Meta WhatsApp Business Cloud API via `graph.facebook.com`)
      - `webhook` (Generic HTTP webhook gateway compatible with Evolution API, WAHA, n8n, or custom gateways)

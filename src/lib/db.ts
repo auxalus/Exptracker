@@ -6,6 +6,7 @@ import { normalizePhoneNumber } from "./phone.ts";
 import { computeTransactionShares, type SplitParticipantInput } from "./splits.ts";
 import type {
   AppSettings,
+  ClientSettings,
   ContactRecord,
   DeliveryChannel,
   ReminderLogRecord,
@@ -34,6 +35,14 @@ const DEFAULT_SETTINGS: AppSettings = {
   whatsappWebhookUrl: "",
   whatsappWebhookAuthHeader: "Authorization",
   whatsappWebhookAuthValue: "",
+  googleClientId: "",
+  googleClientSecret: "",
+  googleRedirectUri: "",
+  googleConnectedEmail: "",
+  googleAccessToken: "",
+  googleRefreshToken: "",
+  googleTokenExpiresAt: "",
+  googleLastSyncedAt: "",
 };
 
 const SCHEMA_SQL = `
@@ -325,6 +334,14 @@ function seedDefaultSettings(db: DatabaseSync): void {
     "whatsapp_webhook_auth_value",
     DEFAULT_SETTINGS.whatsappWebhookAuthValue,
   );
+  stmt.run("google_client_id", DEFAULT_SETTINGS.googleClientId);
+  stmt.run("google_client_secret", DEFAULT_SETTINGS.googleClientSecret);
+  stmt.run("google_redirect_uri", DEFAULT_SETTINGS.googleRedirectUri);
+  stmt.run("google_connected_email", DEFAULT_SETTINGS.googleConnectedEmail);
+  stmt.run("google_access_token", DEFAULT_SETTINGS.googleAccessToken);
+  stmt.run("google_refresh_token", DEFAULT_SETTINGS.googleRefreshToken);
+  stmt.run("google_token_expires_at", DEFAULT_SETTINGS.googleTokenExpiresAt);
+  stmt.run("google_last_synced_at", DEFAULT_SETTINGS.googleLastSyncedAt);
 }
 
 export function getSettings(db = getDb()): AppSettings {
@@ -387,26 +404,48 @@ export function getSettings(db = getDb()): AppSettings {
       process.env.WHATSAPP_WEBHOOK_AUTH_VALUE?.trim() ||
       map.get("whatsapp_webhook_auth_value") ||
       DEFAULT_SETTINGS.whatsappWebhookAuthValue,
+    googleClientId:
+      process.env.GOOGLE_CLIENT_ID?.trim() ||
+      map.get("google_client_id") ||
+      DEFAULT_SETTINGS.googleClientId,
+    googleClientSecret:
+      process.env.GOOGLE_CLIENT_SECRET?.trim() ||
+      map.get("google_client_secret") ||
+      DEFAULT_SETTINGS.googleClientSecret,
+    googleRedirectUri:
+      process.env.GOOGLE_REDIRECT_URI?.trim() ||
+      map.get("google_redirect_uri") ||
+      DEFAULT_SETTINGS.googleRedirectUri,
+    googleConnectedEmail:
+      map.get("google_connected_email") ?? DEFAULT_SETTINGS.googleConnectedEmail,
+    googleAccessToken:
+      map.get("google_access_token") ?? DEFAULT_SETTINGS.googleAccessToken,
+    googleRefreshToken:
+      map.get("google_refresh_token") ?? DEFAULT_SETTINGS.googleRefreshToken,
+    googleTokenExpiresAt:
+      map.get("google_token_expires_at") ??
+      DEFAULT_SETTINGS.googleTokenExpiresAt,
+    googleLastSyncedAt:
+      map.get("google_last_synced_at") ?? DEFAULT_SETTINGS.googleLastSyncedAt,
   };
 }
 
 export function sanitizeSettingsForClient(
   settings: AppSettings,
-): Omit<
-  AppSettings,
-  "whatsappMetaAccessToken" | "whatsappWebhookAuthValue"
-> & {
-  whatsappMetaAccessToken: string;
-  whatsappWebhookAuthValue: string;
-  hasMetaAccessToken: boolean;
-  hasWebhookAuthValue: boolean;
-} {
+): ClientSettings {
   return {
     ...settings,
     whatsappMetaAccessToken: "",
     whatsappWebhookAuthValue: "",
+    googleClientSecret: "",
+    googleAccessToken: "",
+    googleRefreshToken: "",
     hasMetaAccessToken: Boolean(settings.whatsappMetaAccessToken),
     hasWebhookAuthValue: Boolean(settings.whatsappWebhookAuthValue),
+    hasGoogleClientSecret: Boolean(settings.googleClientSecret),
+    googleConnected: Boolean(
+      settings.googleRefreshToken || settings.googleAccessToken,
+    ),
   };
 }
 
@@ -495,8 +534,48 @@ export function updateSettings(
       patch.whatsappWebhookAuthValue.trim(),
     );
   }
+  if (patch.googleClientId !== undefined) {
+    stmt.run("google_client_id", patch.googleClientId.trim());
+  }
+  if (
+    patch.googleClientSecret !== undefined &&
+    patch.googleClientSecret.trim() !== ""
+  ) {
+    stmt.run("google_client_secret", patch.googleClientSecret.trim());
+  }
+  if (patch.googleRedirectUri !== undefined) {
+    stmt.run("google_redirect_uri", patch.googleRedirectUri.trim());
+  }
+  if (patch.googleConnectedEmail !== undefined) {
+    stmt.run("google_connected_email", patch.googleConnectedEmail.trim());
+  }
+  if (patch.googleAccessToken !== undefined) {
+    stmt.run("google_access_token", patch.googleAccessToken.trim());
+  }
+  if (patch.googleRefreshToken !== undefined) {
+    stmt.run("google_refresh_token", patch.googleRefreshToken.trim());
+  }
+  if (patch.googleTokenExpiresAt !== undefined) {
+    stmt.run("google_token_expires_at", patch.googleTokenExpiresAt.trim());
+  }
+  if (patch.googleLastSyncedAt !== undefined) {
+    stmt.run("google_last_synced_at", patch.googleLastSyncedAt.trim());
+  }
 
   return getSettings(db);
+}
+
+export function clearGoogleAuthSettings(db = getDb()): AppSettings {
+  return updateSettings(
+    {
+      googleConnectedEmail: "",
+      googleAccessToken: "",
+      googleRefreshToken: "",
+      googleTokenExpiresAt: "",
+      googleLastSyncedAt: "",
+    },
+    db,
+  );
 }
 
 export function listContacts(db = getDb()): ContactRecord[] {
@@ -562,6 +641,85 @@ export function upsertContact(
     phone: row.phone,
     phoneNormalized: row.phone_normalized,
     createdAt: row.created_at,
+  };
+}
+
+export interface BulkContactImportResult {
+  insertedCount: number;
+  updatedCount: number;
+  preservedCount: number;
+  skippedCount: number;
+  contacts: ContactRecord[];
+}
+
+export function upsertContactsBulk(
+  entries: Array<{ name: string; phone: string }>,
+  options: { overwriteExisting?: boolean } = {},
+  db = getDb(),
+): BulkContactImportResult {
+  const settings = getSettings(db);
+  const overwriteExisting = Boolean(options.overwriteExisting);
+  let insertedCount = 0;
+  let updatedCount = 0;
+  let preservedCount = 0;
+  let skippedCount = 0;
+
+  const findStmt = db.prepare(
+    "SELECT id, name FROM contacts WHERE phone_normalized = ?",
+  );
+  const insertStmt = db.prepare(
+    "INSERT INTO contacts (name, phone, phone_normalized) VALUES (?, ?, ?)",
+  );
+  const updateStmt = db.prepare(
+    "UPDATE contacts SET name = ?, phone = ? WHERE id = ?",
+  );
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const entry of entries) {
+      const cleanName = entry.name.trim();
+      if (!cleanName) {
+        skippedCount += 1;
+        continue;
+      }
+
+      let normalized: string;
+      try {
+        normalized = normalizePhoneNumber(
+          entry.phone,
+          settings.defaultCountryCode,
+        );
+      } catch {
+        skippedCount += 1;
+        continue;
+      }
+
+      const existing = findStmt.get(normalized) as
+        | { id: number; name: string }
+        | undefined;
+      if (!existing) {
+        insertStmt.run(cleanName, normalized, normalized);
+        insertedCount += 1;
+      } else if (overwriteExisting && existing.name !== cleanName) {
+        updateStmt.run(cleanName, normalized, existing.id);
+        updatedCount += 1;
+      } else {
+        preservedCount += 1;
+      }
+    }
+
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+
+  return {
+    insertedCount,
+    updatedCount,
+    preservedCount,
+    skippedCount,
+    contacts: listContacts(db),
   };
 }
 

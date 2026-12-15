@@ -28,6 +28,7 @@ interface TransactionFormProps {
   contacts: ContactRecord[];
   whatsappConnected?: boolean;
   onCreated: (tx: TransactionRecord) => void;
+  onOpenContactsTab?: () => void;
   onAnnounce: (message: string, isError?: boolean) => void;
 }
 
@@ -48,11 +49,13 @@ export function TransactionForm({
   contacts,
   whatsappConnected = false,
   onCreated,
+  onOpenContactsTab,
   onAnnounce,
 }: TransactionFormProps) {
   const formHeadingId = useId();
   const baseFieldId = useId();
   const contactsDatalistId = useId();
+  const contactSearchId = useId();
   const phoneHintId = useId();
   const nextParticipantSeqRef = useRef(1);
   const descriptionId = `${baseFieldId}-description`;
@@ -70,11 +73,24 @@ export function TransactionForm({
   const [includePayer, setIncludePayer] = useState(true);
   const [notes, setNotes] = useState("");
   const [sendWhatsAppNow, setSendWhatsAppNow] = useState(false);
+  const [contactSearch, setContactSearch] = useState("");
   const [participants, setParticipants] = useState<ParticipantDraft[]>(() => [
     makeEmptyParticipant(`${baseFieldId}-p-0`),
   ]);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const quickPickContacts = useMemo(() => {
+    const q = contactSearch.trim().toLowerCase();
+    const list = q
+      ? contacts.filter(
+          (c) =>
+            c.name.toLowerCase().includes(q) ||
+            c.phone.toLowerCase().includes(q),
+        )
+      : contacts;
+    return list.slice(0, 8);
+  }, [contacts, contactSearch]);
 
   // Keep form section synced when switching between Standard Split & Paid on Behalf tabs
   useEffect(() => {
@@ -503,40 +519,82 @@ export function TransactionForm({
             <span style={{ fontSize: "0.9rem", fontWeight: 650 }}>
               Participants (Name + Phone)
             </span>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={addParticipantRow}
-            >
-              + Add participant
-            </button>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
+              {onOpenContactsTab && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={onOpenContactsTab}
+                >
+                  Import / Sync Contacts →
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={addParticipantRow}
+              >
+                + Add participant
+              </button>
+            </div>
           </div>
 
           <span id={phoneHintId} className="field-hint">
             10-digit numbers automatically use {settings.defaultCountryCode} for
-            Google Messages lookup.
+            WhatsApp delivery.
           </span>
 
           {contacts.length > 0 && (
             <div
               style={{
                 display: "flex",
-                flexWrap: "wrap",
-                gap: "0.4rem",
+                flexDirection: "column",
+                gap: "0.45rem",
                 marginBlock: "0.35rem",
               }}
-              aria-label="Quick-add saved contacts"
             >
-              {contacts.slice(0, 8).map((contact) => (
-                <button
-                  key={contact.id}
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => quickAddSavedContact(contact)}
-                >
-                  + {contact.name}
-                </button>
-              ))}
+              {contacts.length > 8 && (
+                <div>
+                  <label
+                    htmlFor={contactSearchId}
+                    className="visually-hidden"
+                  >
+                    Filter saved contacts
+                  </label>
+                  <input
+                    id={contactSearchId}
+                    type="search"
+                    className="input"
+                    placeholder={`Search ${contacts.length} saved contacts by name or phone...`}
+                    value={contactSearch}
+                    onChange={(e) => setContactSearch(e.target.value)}
+                  />
+                </div>
+              )}
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: "0.4rem",
+                }}
+                aria-label="Quick-add saved contacts"
+              >
+                {quickPickContacts.map((contact) => (
+                  <button
+                    key={contact.id}
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => quickAddSavedContact(contact)}
+                  >
+                    + {contact.name}
+                  </button>
+                ))}
+                {contacts.length > 8 && quickPickContacts.length === 0 && (
+                  <span className="field-hint">
+                    No saved contacts match &ldquo;{contactSearch}&rdquo;.
+                  </span>
+                )}
+              </div>
             </div>
           )}
 

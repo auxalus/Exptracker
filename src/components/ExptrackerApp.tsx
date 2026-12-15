@@ -6,21 +6,28 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatPaise } from "@/lib/currency";
 import type {
   AppSettings,
+  ClientSettings,
   ContactRecord,
   ReminderLogRecord,
   RemindersSummaryResponse,
   ScheduledReminderRecord,
   TransactionRecord,
 } from "@/lib/types";
+import { ContactsPanel } from "./ContactsPanel";
 import {
   RemindersPanel,
   type WhatsAppServiceStatus,
 } from "./RemindersPanel";
-import { SettingsPanel, type ClientSettings } from "./SettingsPanel";
+import { SettingsPanel } from "./SettingsPanel";
 import { TransactionForm } from "./TransactionForm";
 import { TransactionList } from "./TransactionList";
 
-type TabId = "standard_split" | "paid_on_behalf" | "reminders" | "settings";
+export type TabId =
+  | "standard_split"
+  | "paid_on_behalf"
+  | "reminders"
+  | "contacts"
+  | "settings";
 
 interface ExptrackerAppProps {
   initialTransactions: TransactionRecord[];
@@ -31,6 +38,8 @@ interface ExptrackerAppProps {
   initialSettings: ClientSettings;
   initialTodayDate: string;
   initialNowDateTime: string;
+  initialTab?: TabId;
+  initialStatusBanner?: { text: string; isError: boolean } | null;
 }
 
 const TAB_DEFS: Array<{ id: TabId; label: string; titlePrefix: string }> = [
@@ -50,6 +59,11 @@ const TAB_DEFS: Array<{ id: TabId; label: string; titlePrefix: string }> = [
     titlePrefix: "Reminders & WhatsApp",
   },
   {
+    id: "contacts",
+    label: "Contacts & Google Sync",
+    titlePrefix: "Contacts",
+  },
+  {
     id: "settings",
     label: "Settings & WhatsApp Service",
     titlePrefix: "Settings",
@@ -65,16 +79,19 @@ export function ExptrackerApp({
   initialSettings,
   initialTodayDate,
   initialNowDateTime,
+  initialTab = "standard_split",
+  initialStatusBanner = null,
 }: ExptrackerAppProps) {
   const tabBaseId = useId();
   const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({
     standard_split: null,
     paid_on_behalf: null,
     reminders: null,
+    contacts: null,
     settings: null,
   });
 
-  const [activeTab, setActiveTab] = useState<TabId>("standard_split");
+  const [activeTab, setActiveTab] = useState<TabId>(initialTab);
   const [transactions, setTransactions] =
     useState<TransactionRecord[]>(initialTransactions);
   const [contacts, setContacts] = useState<ContactRecord[]>(initialContacts);
@@ -91,7 +108,7 @@ export function ExptrackerApp({
   const [statusBanner, setStatusBanner] = useState<{
     text: string;
     isError: boolean;
-  } | null>(null);
+  } | null>(initialStatusBanner);
   const [themePref, setThemePref] = useState<"system" | "light" | "dark">(
     "system",
   );
@@ -127,6 +144,9 @@ export function ExptrackerApp({
 
   useEffect(() => {
     void refreshWhatsAppStatus();
+    if (window.location.search.includes("google")) {
+      window.history.replaceState({}, "", "/");
+    }
   }, []);
 
   const metrics = useMemo(() => {
@@ -171,10 +191,11 @@ export function ExptrackerApp({
     const query = filterDate
       ? `?date=${encodeURIComponent(filterDate)}`
       : "";
-    const [txRes, contactsRes, remindersRes] = await Promise.all([
+    const [txRes, contactsRes, remindersRes, settingsRes] = await Promise.all([
       fetch("/api/transactions", { cache: "no-store" }),
       fetch("/api/contacts", { cache: "no-store" }),
       fetch(`/api/reminders${query}`, { cache: "no-store" }),
+      fetch("/api/settings", { cache: "no-store" }),
     ]);
 
     if (txRes.ok) {
@@ -194,6 +215,10 @@ export function ExptrackerApp({
       setRemindersSummary(data.summary);
       setReminderLogs(data.logs);
       setScheduledReminders(data.scheduled);
+    }
+    if (settingsRes.ok) {
+      const data = (await settingsRes.json()) as { settings: ClientSettings };
+      setSettings(data.settings);
     }
   }
 
@@ -493,7 +518,9 @@ export function ExptrackerApp({
                   ? metrics.iouUnpaidCount
                   : tab.id === "reminders"
                     ? remindersSummary.contacts.length
-                    : null;
+                    : tab.id === "contacts"
+                      ? contacts.length
+                      : null;
 
             return (
               <button
@@ -540,6 +567,7 @@ export function ExptrackerApp({
                   whatsappStatus?.reachable && whatsappStatus?.connected,
                 )}
                 onCreated={handleTransactionCreated}
+                onOpenContactsTab={() => setActiveTab("contacts")}
                 onAnnounce={announce}
               />
               <TransactionList
@@ -570,6 +598,7 @@ export function ExptrackerApp({
                   whatsappStatus?.reachable && whatsappStatus?.connected,
                 )}
                 onCreated={handleTransactionCreated}
+                onOpenContactsTab={() => setActiveTab("contacts")}
                 onAnnounce={announce}
               />
               <TransactionList
@@ -607,6 +636,22 @@ export function ExptrackerApp({
 
         <div
           role="tabpanel"
+          aria-labelledby={`${tabBaseId}-tab-contacts`}
+          hidden={activeTab !== "contacts"}
+        >
+          {activeTab === "contacts" && (
+            <ContactsPanel
+              contacts={contacts}
+              settings={settings}
+              onSaveSettings={handleSaveSettings}
+              onRefresh={() => refreshAll()}
+              onAnnounce={announce}
+            />
+          )}
+        </div>
+
+        <div
+          role="tabpanel"
           aria-labelledby={`${tabBaseId}-tab-settings`}
           hidden={activeTab !== "settings"}
         >
@@ -617,6 +662,7 @@ export function ExptrackerApp({
               whatsappStatus={whatsappStatus}
               onSaveSettings={handleSaveSettings}
               onRefreshWhatsAppStatus={refreshWhatsAppStatus}
+              onOpenContactsTab={() => setActiveTab("contacts")}
               onAnnounce={announce}
             />
           )}

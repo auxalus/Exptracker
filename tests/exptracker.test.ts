@@ -4,8 +4,15 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 
+import {
+  detectContactFormat,
+  parseCsvContacts,
+  parseVCardContacts,
+  prepareContactImport,
+} from "../src/lib/contactImport.ts";
 import { parseAmountToPaise } from "../src/lib/currency.ts";
 import {
+  clearGoogleAuthSettings,
   createScheduledReminder,
   createTransaction,
   deleteTransaction,
@@ -16,11 +23,14 @@ import {
   listScheduledReminders,
   markContactSharesPaid,
   resetDbForTests,
+  sanitizeSettingsForClient,
   updateContact,
   updateScheduledReminder,
   updateSettings,
   updateSharePaidStatus,
+  upsertContactsBulk,
 } from "../src/lib/db.ts";
+import { extractRawContactsFromGoogleConnections } from "../src/lib/googleContacts.ts";
 import { normalizePhoneNumber } from "../src/lib/phone.ts";
 import { getRemindersSummary } from "../src/lib/reminders.ts";
 import { computeTransactionShares } from "../src/lib/splits.ts";
@@ -321,5 +331,171 @@ describe("SQLite ledger, immediate/scheduled reminders & logs", () => {
     assert.equal(scheduledAfter.length, 1);
     assert.equal(scheduledAfter[0].recipientName, "Rahul Sharma");
     assert.equal(scheduledAfter[0].recipientPhone, "+919876500000");
+  });
+});
+
+describe("contact list import & Google Contacts mapping", () => {
+  it("parses Google Contacts CSV (multi-phone :::, compound names) and prepares normalized preview", () => {
+    const csv = [
+      "First Name,Last Name,Phone 1 - Type,Phone 1 - Value,Phone 2 - Value",
+      '"Sharma, Rahul",Team,Mobile,98765 43210 ::: +91 9876543211,',
+      "Empty,Phone,Home,,",
+      'Yash,,Mobile,"+91 9370729337",09876543210',
+    ].join("\n");
+
+    assert.equal(detectContactFormat(csv, "contacts.csv"), "csv");
+    const parsed = parseCsvContacts(csv);
+    assert.equal(parsed.totalRowsRead, 3);
+    assert.equal(parsed.skipped.length, 1);
+
+    const preview = prepareContactImport(parsed.entries, {
+      format: "csv",
+      totalRowsRead: parsed.totalRowsRead,
+      defaultCountryCode: "+91",
+      existingContacts: [
+        {
+          id: 1,
+          name: "yash",
+          phone: "+919370729337",
+          phoneNormalized: "+919370729337",
+          createdAt: "2026-12-16T00:00:00.000Z",
+        },
+      ],
+      initialSkipped: parsed.skipped,
+    });
+
+    assert.equal(preview.ready.length, 3);
+    const yash = preview.ready.find((c) => c.phoneNormalized === "+919370729337")!;
+    assert.equal(yash.alreadyExists, true);
+    assert.equal(yash.existingName, "yash");
+  });
+
+  it("parses vCard .vcf with folded lines, quoted-printable UTF-8, and missing phones", () => {
+    const vcf = [
+      "BEGIN:VCARD",
+      "VERSION:2.1",
+      "FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Ananya=20=",
+      "Verma",
+      "TEL;TYPE=CELL:tel:+91 99887-76655",
+      "END:VCARD",
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "N:Patel;",
+      " Rohan;;;",
+      "TEL;TYPE=HOME:9123456789",
+      "END:VCARD",
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "FN:Email Only Contact",
+      "EMAIL:no-phone@example.com",
+      "END:VCARD",
+    ].join("\r\n");
+
+    assert.equal(detectContactFormat(vcf, "apple-export.vcf"), "vcf");
+    const parsed = parseVCardContacts(vcf);
+    assert.equal(parsed.totalRowsRead, 3);
+    assert.equal(parsed.entries.length, 2);
+    assert.equal(parsed.skipped.length, 1);
+
+    const preview = prepareContactImport(parsed.entries, {
+      format: "vcf",
+      totalRowsRead: parsed.totalRowsRead,
+      defaultCountryCode: "+91",
+      existingContacts: [],
+      initialSkipped: parsed.skipped,
+    });
+    assert.equal(preview.ready.length, 2);
+    assert.equal(preview.ready[0].name, "Ananya Verma");
+    assert.equal(preview.ready[0].phoneNormalized, "+919988776655");
+    assert.equal(preview.ready[1].name, "Rohan Patel");
+    assert.equal(preview.ready[1].phoneNormalized, "+919123456789");
+  });
+
+  it("bulk upserts contacts preserving or updating existing names and masks Google OAuth secrets", () => {
+    const dir = useTempDb();
+    tempDirs.push(dir);
+    const db = getDb();
+
+    const firstPass = upsertContactsBulk(
+      [
+        { name: "Yash", phone: "9370729337" },
+        { name: "Priya", phone: "9876543211" },
+      ],
+      { overwriteExisting: false },
+      db,
+    );
+    assert.equal(firstPass.insertedCount, 2);
+
+    const preservePass = upsertContactsBulk(
+      [
+        { name: "Yash Google Full Name", phone: "+919370729337" },
+        { name: "Karan", phone: "9811122233" },
+      ],
+      { overwriteExisting: false },
+      db,
+    );
+    assert.equal(preservePass.insertedCount, 1);
+    assert.equal(preservePass.preservedCount, 1);
+    assert.equal(preservePass.updatedCount, 0);
+    assert.equal(
+      preservePass.contacts.find((c) => c.phoneNormalized === "+919370729337")
+        ?.name,
+      "Yash",
+    );
+
+    const overwritePass = upsertContactsBulk(
+      [{ name: "Yash K", phone: "+919370729337" }],
+      { overwriteExisting: true },
+      db,
+    );
+    assert.equal(overwritePass.updatedCount, 1);
+    assert.equal(
+      overwritePass.contacts.find((c) => c.phoneNormalized === "+919370729337")
+        ?.name,
+      "Yash K",
+    );
+
+    updateSettings(
+      {
+        googleClientId: "client-123.apps.googleusercontent.com",
+        googleClientSecret: "super-secret-value",
+        googleAccessToken: "ya29.access",
+        googleRefreshToken: "1//refresh",
+        googleConnectedEmail: "user@gmail.com",
+      },
+      db,
+    );
+
+    const sanitized = sanitizeSettingsForClient(getSettings(db));
+    assert.equal(sanitized.googleClientSecret, "");
+    assert.equal(sanitized.googleAccessToken, "");
+    assert.equal(sanitized.googleRefreshToken, "");
+    assert.equal(sanitized.hasGoogleClientSecret, true);
+    assert.equal(sanitized.googleConnected, true);
+    assert.equal(sanitized.googleConnectedEmail, "user@gmail.com");
+
+    const disconnected = sanitizeSettingsForClient(clearGoogleAuthSettings(db));
+    assert.equal(disconnected.googleConnected, false);
+    assert.equal(disconnected.googleConnectedEmail, "");
+  });
+
+  it("maps Google People API connections into normalized contacts and skipped entries", () => {
+    const { entries, skipped } = extractRawContactsFromGoogleConnections([
+      {
+        names: [{ displayName: "Meera Joshi", metadata: { primary: true } }],
+        phoneNumbers: [
+          { canonicalForm: "+919820011223", value: "+91 98200 11223" },
+        ],
+      },
+      {
+        names: [{ displayName: "No Number Person" }],
+      },
+    ]);
+
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].name, "Meera Joshi");
+    assert.equal(entries[0].rawPhone, "+919820011223");
+    assert.equal(skipped.length, 1);
+    assert.equal(skipped[0].name, "No Number Person");
   });
 });

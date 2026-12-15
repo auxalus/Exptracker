@@ -5,15 +5,13 @@ import { useState } from "react";
 
 import type {
   AppSettings,
+  ClientSettings,
   ContactRecord,
   WhatsAppProviderType,
 } from "@/lib/types";
 import type { WhatsAppServiceStatus } from "./RemindersPanel";
 
-export type ClientSettings = AppSettings & {
-  hasMetaAccessToken?: boolean;
-  hasWebhookAuthValue?: boolean;
-};
+export type { ClientSettings };
 
 interface SettingsPanelProps {
   settings: ClientSettings;
@@ -21,6 +19,7 @@ interface SettingsPanelProps {
   whatsappStatus: WhatsAppServiceStatus | null;
   onSaveSettings: (next: Partial<AppSettings>) => Promise<void>;
   onRefreshWhatsAppStatus: () => Promise<void>;
+  onOpenContactsTab?: () => void;
   onAnnounce: (message: string, isError?: boolean) => void;
 }
 
@@ -37,6 +36,7 @@ export function SettingsPanel({
   whatsappStatus,
   onSaveSettings,
   onRefreshWhatsAppStatus,
+  onOpenContactsTab,
   onAnnounce,
 }: SettingsPanelProps) {
   const [currencyCode, setCurrencyCode] = useState(settings.currencyCode);
@@ -426,10 +426,22 @@ export function SettingsPanel({
         </section>
 
         <section className="card" aria-label="Saved Contacts Directory">
-          <h2 className="card-title">Saved Contacts ({contacts.length})</h2>
+          <div className="toolbar-row" style={{ marginBlockEnd: "0.75rem" }}>
+            <h2 className="card-title">Saved Contacts ({contacts.length})</h2>
+            {onOpenContactsTab && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={onOpenContactsTab}
+              >
+                Import / Google Sync →
+              </button>
+            )}
+          </div>
           {contacts.length === 0 ? (
             <p className="field-hint">
-              No contacts saved yet. Add a participant when logging an expense.
+              No contacts saved yet. Upload a CSV/vCard file or connect Google in
+              the Contacts tab.
             </p>
           ) : (
             <ul

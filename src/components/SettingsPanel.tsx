@@ -9,6 +9,7 @@ import type {
   ContactRecord,
   WhatsAppProviderType,
 } from "@/lib/types";
+import { ArrowRightIcon } from "./Icons";
 import type { WhatsAppServiceStatus } from "./RemindersPanel";
 
 export type { ClientSettings };
@@ -131,12 +132,12 @@ export function SettingsPanel({
   }
 
   return (
-    <div className="split-workspace">
-      <section className="card" aria-label="Settings and WhatsApp Provider">
-        <h2 className="card-title">
+    <div className="workbench-grid is-equal">
+      <section className="workbench-pane" aria-label="Settings and WhatsApp Provider">
+        <h2 className="pane-title">
           Regional Defaults &amp; Headless WhatsApp Service
         </h2>
-        <p className="card-subtitle">
+        <p className="pane-subtitle">
           Stored in shared SQLite (<code>.data/exptracker.db</code>) or
           overridden via environment variables in Docker Compose.
         </p>
@@ -364,17 +365,17 @@ export function SettingsPanel({
       </section>
 
       <div className="form-stack">
-        <section className="card" aria-label="WhatsApp Service Diagnostics">
-          <h2 className="card-title">
+        <section className="workbench-pane" aria-label="WhatsApp Service Diagnostics">
+          <h2 className="pane-title">
             Companion WhatsApp Service Status
           </h2>
-          <p className="card-subtitle">
+          <p className="pane-subtitle">
             Runs alongside Exptracker on port <code>3001</code> (shared Docker
             network in Compose) with a 15-second scheduled reminder dispatcher.
           </p>
 
           <div
-            className={`status-toast ${
+            className={`status-banner ${
               whatsappStatus && !whatsappStatus.reachable ? "is-error" : ""
             }`}
           >
@@ -391,7 +392,7 @@ export function SettingsPanel({
               <input
                 id="wa-test-phone"
                 type="tel"
-                className="input"
+                className="input mono-data"
                 placeholder="Leave blank to test service config only, or enter +91..."
                 value={testPhone}
                 onChange={(e) => setTestPhone(e.target.value)}
@@ -408,14 +409,15 @@ export function SettingsPanel({
                 {testing ? "Testing..." : "Test WhatsApp Service"}
               </button>
               <Link href="/whatsapp" className="btn btn-primary">
-                Open Connect WhatsApp Screen →
+                <span>Open Connect WhatsApp Screen</span>
+                <ArrowRightIcon />
               </Link>
             </div>
           </div>
         </section>
 
-        <section className="card" aria-label="Docker Compose Architecture">
-          <h2 className="card-title">
+        <section className="workbench-pane" aria-label="Docker Compose Architecture">
+          <h2 className="pane-title">
             Docker Compose (Exptracker + Headless WhatsApp)
           </h2>
           <pre className="code-block">
@@ -425,16 +427,17 @@ export function SettingsPanel({
           </pre>
         </section>
 
-        <section className="card" aria-label="Saved Contacts Directory">
+        <section className="workbench-pane" aria-label="Saved Contacts Directory">
           <div className="toolbar-row" style={{ marginBlockEnd: "0.75rem" }}>
-            <h2 className="card-title">Saved Contacts ({contacts.length})</h2>
+            <h2 className="pane-title">Saved Contacts ({contacts.length})</h2>
             {onOpenContactsTab && (
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={onOpenContactsTab}
               >
-                Import / Google Sync →
+                <span>Import / Google Sync</span>
+                <ArrowRightIcon />
               </button>
             )}
           </div>
@@ -444,24 +447,14 @@ export function SettingsPanel({
               the Contacts tab.
             </p>
           ) : (
-            <ul
-              style={{
-                margin: 0,
-                padding: 0,
-                listStyle: "none",
-                display: "flex",
-                flexDirection: "column",
-                gap: "0.45rem",
-              }}
-              role="list"
-            >
-              {contacts.map((c) => (
-                <li key={c.id} className="share-row">
+            <div className="share-rows" style={{ marginBlockStart: 0 }}>
+              {contacts.slice(0, 12).map((c) => (
+                <div key={c.id} className="share-row">
                   <span className="share-name">{c.name}</span>
                   <span className="share-phone">{c.phone}</span>
-                </li>
+                </div>
               ))}
-            </ul>
+            </div>
           )}
         </section>
       </div>

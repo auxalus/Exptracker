@@ -12,6 +12,7 @@ import type {
   TransactionRecord,
   TransactionSection,
 } from "@/lib/types";
+import { ArrowRightIcon, PlusIcon, TrashIcon } from "./Icons";
 
 interface ParticipantDraft {
   uid: string;
@@ -73,6 +74,7 @@ export function TransactionForm({
   const [includePayer, setIncludePayer] = useState(true);
   const [notes, setNotes] = useState("");
   const [sendWhatsAppNow, setSendWhatsAppNow] = useState(false);
+  const [showNotes, setShowNotes] = useState(false);
   const [contactSearch, setContactSearch] = useState("");
   const [participants, setParticipants] = useState<ParticipantDraft[]>(() => [
     makeEmptyParticipant(`${baseFieldId}-p-0`),
@@ -92,7 +94,6 @@ export function TransactionForm({
     return list.slice(0, 8);
   }, [contacts, contactSearch]);
 
-  // Keep form section synced when switching between Standard Split & Paid on Behalf tabs
   useEffect(() => {
     setSection(defaultSection);
     setFormError(null);
@@ -168,7 +169,6 @@ export function TransactionForm({
       prev.map((item) => {
         if (item.uid !== uid) return item;
         const next = { ...item, ...patch };
-        // Auto-fill phone when picking a saved contact name from datalist
         if (patch.name !== undefined && !patch.phone) {
           const match = contacts.find(
             (c) => c.name.toLowerCase() === patch.name?.trim().toLowerCase(),
@@ -246,7 +246,7 @@ export function TransactionForm({
     for (const participant of filledParticipants) {
       if (!participant.name.trim() || !participant.phone.trim()) {
         setFormError(
-          "Every participant needs both a name and a phone number for Google Messages.",
+          "Every participant needs both a name and a phone number for reminders.",
         );
         return;
       }
@@ -301,7 +301,10 @@ export function TransactionForm({
         settings.currencySymbol,
       );
       if (payload.whatsappDispatch) {
-        if (payload.whatsappDispatch.error && payload.whatsappDispatch.sentCount === 0) {
+        if (
+          payload.whatsappDispatch.error &&
+          payload.whatsappDispatch.sentCount === 0
+        ) {
           onAnnounce(
             `Logged "${payload.transaction.description}" (${amountLabel}), but WhatsApp dispatch failed: ${payload.whatsappDispatch.error}`,
             true,
@@ -317,12 +320,15 @@ export function TransactionForm({
           );
         }
       } else {
-        onAnnounce(`Logged "${payload.transaction.description}" (${amountLabel}).`);
+        onAnnounce(
+          `Logged "${payload.transaction.description}" (${amountLabel}).`,
+        );
       }
 
       setDescription("");
       setTotalAmount("");
       setNotes("");
+      setShowNotes(false);
       setSendWhatsAppNow(false);
       setParticipants([makeEmptyParticipant(nextUid())]);
     } catch (err) {
@@ -335,17 +341,30 @@ export function TransactionForm({
     }
   }
 
+  const previewSplitPct = useMemo(() => {
+    if (!livePreview.result) return { payer: 0, owed: 0 };
+    const total =
+      livePreview.result.payerSharePaise +
+      livePreview.result.shares.reduce((s, item) => s + item.shareAmountPaise, 0);
+    if (total <= 0) return { payer: 0, owed: 0 };
+    const payer = Math.round((livePreview.result.payerSharePaise / total) * 100);
+    return { payer, owed: 100 - payer };
+  }, [livePreview.result]);
+
   return (
-    <section className="card" aria-labelledby={formHeadingId}>
-      <h2 id={formHeadingId} className="card-title">
+    <section
+      className="workbench-pane is-sticky"
+      aria-labelledby={formHeadingId}
+    >
+      <h2 id={formHeadingId} className="pane-title">
         {section === "paid_on_behalf"
           ? "Log Paid on Behalf (100% IOU)"
           : "Log Shared Expense"}
       </h2>
-      <p className="card-subtitle">
+      <p className="pane-subtitle">
         {section === "paid_on_behalf"
-          ? "You covered the bill upfront. You owe 0% — participants owe 100% of their shares."
-          : "Split a shared bill equally, by custom rupee amounts, or by percentages."}
+          ? "Your share stays 0 — friends owe 100%."
+          : "Split by equal share, exact amounts, or percentages."}
       </p>
 
       <form
@@ -356,8 +375,12 @@ export function TransactionForm({
       >
         <fieldset>
           <legend>Transaction Section</legend>
-          <div className="radio-group">
-            <label className="radio-option">
+          <div className="segmented-control">
+            <label
+              className={`segmented-option ${
+                section === "standard_split" ? "is-active-split" : ""
+              }`}
+            >
               <input
                 type="radio"
                 name="section"
@@ -369,9 +392,13 @@ export function TransactionForm({
                   setFormError(null);
                 }}
               />
-              Standard Split
+              <span>Standard Split</span>
             </label>
-            <label className="radio-option">
+            <label
+              className={`segmented-option ${
+                section === "paid_on_behalf" ? "is-active-iou" : ""
+              }`}
+            >
               <input
                 type="radio"
                 name="section"
@@ -383,7 +410,7 @@ export function TransactionForm({
                   setFormError(null);
                 }}
               />
-              Paid on Behalf (100% IOU)
+              <span>Paid on Behalf IOU</span>
             </label>
           </div>
         </fieldset>
@@ -397,6 +424,7 @@ export function TransactionForm({
             type="text"
             className="input"
             required
+            enterKeyHint="next"
             placeholder={
               section === "paid_on_behalf"
                 ? "e.g. Uber cab booked for Rahul"
@@ -410,10 +438,10 @@ export function TransactionForm({
           />
         </div>
 
-        <div className="form-row-2">
+        <div className="form-row-2 is-amount-date">
           <div className="field">
             <label htmlFor={amountId}>
-              Total Amount ({settings.currencySymbol})
+              Total ({settings.currencySymbol})
             </label>
             <input
               ref={amountInputRef}
@@ -421,9 +449,10 @@ export function TransactionForm({
               name="totalAmount"
               type="text"
               inputMode="decimal"
-              className="input"
+              className="input tabular-num"
               required
-              placeholder="e.g. 600.00"
+              enterKeyHint="next"
+              placeholder="600.00"
               value={totalAmount}
               onChange={(e) => {
                 setFormError(null);
@@ -438,7 +467,7 @@ export function TransactionForm({
               id={datetimeId}
               name="occurredAt"
               type="datetime-local"
-              className="input"
+              className="input tabular-num"
               required
               value={occurredAt}
               onChange={(e) => {
@@ -474,7 +503,7 @@ export function TransactionForm({
                 checked={splitMethod === "custom_amount"}
                 onChange={() => setSplitMethod("custom_amount")}
               />
-              Custom Amounts ({settings.currencySymbol})
+              Amounts ({settings.currencySymbol})
             </label>
             <label className="radio-option">
               <input
@@ -484,22 +513,25 @@ export function TransactionForm({
                 checked={splitMethod === "percentage"}
                 onChange={() => setSplitMethod("percentage")}
               />
-              Percentages (%)
+              Percent (%)
             </label>
           </div>
 
           {section === "standard_split" ? (
-            <label className="checkbox-option" style={{ marginBlockStart: "0.4rem" }}>
+            <label
+              className="checkbox-option"
+              style={{ marginBlockStart: "0.2rem" }}
+            >
               <input
                 type="checkbox"
                 checked={includePayer}
                 onChange={(e) => setIncludePayer(e.target.checked)}
               />
-              Include me ({settings.userDisplayName}) in this split
+              Include me ({settings.userDisplayName}) in split
             </label>
           ) : (
-            <p className="field-hint" style={{ margin: "0.45rem 0 0" }}>
-              Your share is automatically locked to{" "}
+            <p className="field-hint" style={{ margin: "0.2rem 0 0" }}>
+              Your share stays{" "}
               {formatPaise(0, settings.currencyCode, settings.currencySymbol)}{" "}
               (100% owed by participants).
             </p>
@@ -516,8 +548,8 @@ export function TransactionForm({
               gap: "0.5rem",
             }}
           >
-            <span style={{ fontSize: "0.9rem", fontWeight: 650 }}>
-              Participants (Name + Phone)
+            <span style={{ fontSize: "0.875rem", fontWeight: 700 }}>
+              Participants
             </span>
             <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
               {onOpenContactsTab && (
@@ -526,7 +558,8 @@ export function TransactionForm({
                   className="btn btn-secondary btn-sm"
                   onClick={onOpenContactsTab}
                 >
-                  Import / Sync Contacts →
+                  <span>Contacts</span>
+                  <ArrowRightIcon />
                 </button>
               )}
               <button
@@ -534,14 +567,14 @@ export function TransactionForm({
                 className="btn btn-secondary btn-sm"
                 onClick={addParticipantRow}
               >
-                + Add participant
+                <PlusIcon />
+                <span>Add Row</span>
               </button>
             </div>
           </div>
 
-          <span id={phoneHintId} className="field-hint">
-            10-digit numbers automatically use {settings.defaultCountryCode} for
-            WhatsApp delivery.
+          <span id={phoneHintId} className="visually-hidden">
+            10-digit phone numbers default to {settings.defaultCountryCode}.
           </span>
 
           {contacts.length > 0 && (
@@ -565,13 +598,14 @@ export function TransactionForm({
                     id={contactSearchId}
                     type="search"
                     className="input"
-                    placeholder={`Search ${contacts.length} saved contacts by name or phone...`}
+                    placeholder={`Search ${contacts.length} saved contacts...`}
                     value={contactSearch}
                     onChange={(e) => setContactSearch(e.target.value)}
                   />
                 </div>
               )}
               <div
+                className="quick-pick-strip"
                 style={{
                   display: "flex",
                   flexWrap: "wrap",
@@ -586,7 +620,8 @@ export function TransactionForm({
                     className="btn btn-secondary btn-sm"
                     onClick={() => quickAddSavedContact(contact)}
                   >
-                    + {contact.name}
+                    <PlusIcon />
+                    <span>{contact.name}</span>
                   </button>
                 ))}
                 {contacts.length > 8 && quickPickContacts.length === 0 && (
@@ -627,7 +662,7 @@ export function TransactionForm({
                       type="text"
                       className="input"
                       list={contactsDatalistId}
-                      placeholder="e.g. Rahul"
+                      placeholder="Rahul"
                       value={participant.name}
                       onChange={(e) =>
                         updateParticipant(participant.uid, {
@@ -639,15 +674,15 @@ export function TransactionForm({
 
                   <div className="field">
                     <label htmlFor={`p-phone-${participant.uid}`}>
-                      Phone #{idx + 1}
+                      Phone ({settings.defaultCountryCode}) #{idx + 1}
                     </label>
                     <input
                       id={`p-phone-${participant.uid}`}
                       type="tel"
                       inputMode="tel"
-                      className="input"
+                      className="input mono-data"
                       aria-describedby={phoneHintId}
-                      placeholder="e.g. 9876543210"
+                      placeholder="9876543210"
                       value={participant.phone}
                       onChange={(e) =>
                         updateParticipant(participant.uid, {
@@ -666,7 +701,7 @@ export function TransactionForm({
                         id={`p-amt-${participant.uid}`}
                         type="text"
                         inputMode="decimal"
-                        className="input"
+                        className="input tabular-num"
                         placeholder="0.00"
                         value={participant.customAmount}
                         onChange={(e) =>
@@ -687,7 +722,7 @@ export function TransactionForm({
                         id={`p-pct-${participant.uid}`}
                         type="text"
                         inputMode="decimal"
-                        className="input"
+                        className="input tabular-num"
                         placeholder="50"
                         value={participant.percentage}
                         onChange={(e) =>
@@ -708,7 +743,7 @@ export function TransactionForm({
                     }`}
                     onClick={() => removeParticipantRow(participant.uid)}
                   >
-                    Remove
+                    <TrashIcon />
                   </button>
                 </div>
               );
@@ -716,38 +751,67 @@ export function TransactionForm({
           </div>
         </div>
 
-        <div className="field">
-          <label htmlFor={notesId}>Notes (optional)</label>
-          <input
-            id={notesId}
-            type="text"
-            className="input"
-            placeholder="Optional context included for reference"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-          />
-        </div>
+        {showNotes && (
+          <div className="field">
+            <label htmlFor={notesId}>Notes (optional)</label>
+            <input
+              id={notesId}
+              type="text"
+              className="input"
+              placeholder="Optional context included for reference"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+          </div>
+        )}
 
         {livePreview.result && (
           <div className="preview-box" aria-label="Live split preview">
-            <strong>Live Split Preview:</strong>{" "}
-            <span>
-              Your share:{" "}
-              {formatPaise(
-                livePreview.result.payerSharePaise,
-                settings.currencyCode,
-                settings.currencySymbol,
-              )}
-            </span>
-            <ul style={{ margin: "0.4rem 0 0", paddingInlineStart: "1.2rem" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "baseline",
+                gap: "0.5rem",
+              }}
+            >
+              <strong>Live Clearing Preview</strong>
+              <span className="tabular-num">
+                Your share:{" "}
+                {formatPaise(
+                  livePreview.result.payerSharePaise,
+                  settings.currencyCode,
+                  settings.currencySymbol,
+                )}
+              </span>
+            </div>
+            <div className="ratio-bar" aria-hidden="true">
+              <span
+                className="ratio-segment-split"
+                style={{ inlineSize: `${previewSplitPct.payer}%` }}
+              />
+              <span
+                className="ratio-segment-iou"
+                style={{ inlineSize: `${previewSplitPct.owed}%` }}
+              />
+            </div>
+            <ul
+              style={{
+                margin: "0.55rem 0 0",
+                paddingInlineStart: "1.15rem",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
               {livePreview.result.shares.map((share, idx) => (
                 <li key={`${share.name}-${idx}`}>
                   {share.name}:{" "}
-                  {formatPaise(
-                    share.shareAmountPaise,
-                    settings.currencyCode,
-                    settings.currencySymbol,
-                  )}
+                  <strong>
+                    {formatPaise(
+                      share.shareAmountPaise,
+                      settings.currencyCode,
+                      settings.currencySymbol,
+                    )}
+                  </strong>
                 </li>
               ))}
             </ul>
@@ -772,7 +836,7 @@ export function TransactionForm({
             flexWrap: "wrap",
             alignItems: "center",
             justifyContent: "space-between",
-            gap: "0.5rem",
+            gap: "0.45rem",
           }}
         >
           <label className="checkbox-option">
@@ -781,13 +845,25 @@ export function TransactionForm({
               checked={sendWhatsAppNow}
               onChange={(e) => setSendWhatsAppNow(e.target.checked)}
             />
-            Send WhatsApp notification right away ({settings.whatsappProvider})
+            Send WhatsApp now ({settings.whatsappProvider})
           </label>
-          {!whatsappConnected && (
-            <Link href="/whatsapp" className="btn btn-secondary btn-sm">
-              Connect WhatsApp →
-            </Link>
-          )}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-expanded={showNotes}
+              onClick={() => setShowNotes((prev) => !prev)}
+            >
+              <PlusIcon />
+              <span>{showNotes ? "Hide Note" : "Add Note"}</span>
+            </button>
+            {!whatsappConnected && (
+              <Link href="/whatsapp" className="btn btn-secondary btn-sm">
+                <span>Connect WhatsApp</span>
+                <ArrowRightIcon />
+              </Link>
+            )}
+          </div>
         </div>
 
         <button

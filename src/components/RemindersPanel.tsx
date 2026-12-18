@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { formatPaise } from "@/lib/currency";
+import { formatDateTimeLabel } from "@/lib/dateFormat";
 import type {
   AppSettings,
   ContactReminderSummary,
@@ -15,6 +16,14 @@ import type {
   ScheduledReminderRecord,
 } from "@/lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
+import {
+  ArrowRightIcon,
+  CalendarIcon,
+  CheckIcon,
+  CopyIcon,
+  EditIcon,
+  SendIcon,
+} from "./Icons";
 
 export interface WhatsAppServiceStatus {
   reachable: boolean;
@@ -65,18 +74,6 @@ function getCurrentLocalDateTimeMinute(): string {
   const hh = String(now.getHours()).padStart(2, "0");
   const mm = String(now.getMinutes()).padStart(2, "0");
   return `${y}-${m}-${d}T${hh}:${mm}`;
-}
-
-function formatDateTimeLabel(value: string): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return new Intl.DateTimeFormat("en-IN", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(parsed);
 }
 
 export function RemindersPanel({
@@ -459,7 +456,7 @@ export function RemindersPanel({
   return (
     <div className="form-stack">
       <div
-        className={`status-toast ${
+        className={`status-banner ${
           whatsappStatus && (!whatsappStatus.reachable || !whatsappStatus.connected)
             ? "is-error"
             : ""
@@ -471,6 +468,7 @@ export function RemindersPanel({
           alignItems: "center",
           justifyContent: "space-between",
           gap: "0.75rem",
+          marginBlockEnd: 0,
         }}
       >
         <div>
@@ -503,25 +501,26 @@ export function RemindersPanel({
 
         {(!whatsappStatus?.reachable || !whatsappStatus?.connected) && (
           <Link href="/whatsapp" className="btn btn-primary btn-sm">
-            Connect WhatsApp →
+            <span>Connect WhatsApp</span>
+            <ArrowRightIcon />
           </Link>
         )}
       </div>
 
       {dueManualCount > 0 && (
-        <div className="status-toast is-error" role="status">
+        <div className="status-banner is-error" role="status" style={{ marginBlockEnd: 0 }}>
           You have {dueManualCount} manual scheduled reminder(s) due right now!
           Review them under Scheduled Reminders below.
         </div>
       )}
 
-      <section className="card" aria-label="Payment Reminder Controls">
+      <section className="workbench-pane" aria-label="Payment Reminder Controls">
         <div className="toolbar-row">
           <div>
-            <h2 className="card-title">
+            <h2 className="pane-title">
               Payment Reminders — Headless WhatsApp &amp; Google Messages
             </h2>
-            <p className="card-subtitle" style={{ marginBlockEnd: 0 }}>
+            <p className="pane-subtitle" style={{ marginBlockEnd: 0 }}>
               Aggregates unpaid balances across Standard Split and Paid on
               Behalf. Dispatch automatically via the headless{" "}
               <code>whatsapp-service</code> (<strong>Send Now</strong> or{" "}
@@ -530,14 +529,15 @@ export function RemindersPanel({
             </p>
           </div>
 
-          <div className="header-actions">
+          <div className="filter-group">
             <button
               type="button"
               className="btn btn-secondary"
               disabled={summary.contacts.length === 0}
               onClick={handleCopyAllDigest}
             >
-              Copy All
+              <CopyIcon />
+              <span>Copy All</span>
             </button>
 
             {sendTiming === "now" ? (
@@ -554,7 +554,7 @@ export function RemindersPanel({
                 </button>
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className="btn btn-paid"
                   disabled={
                     summary.contacts.length === 0 || busyKey === "whatsapp-send"
                   }
@@ -564,7 +564,8 @@ export function RemindersPanel({
                     })
                   }
                 >
-                  Send WhatsApp Now ({summary.contacts.length})
+                  <SendIcon />
+                  <span>Send WhatsApp Now ({summary.contacts.length})</span>
                 </button>
               </>
             ) : (
@@ -576,11 +577,14 @@ export function RemindersPanel({
                 }
                 onClick={() => handleSchedule()}
               >
-                {busyKey === "sched-all"
-                  ? "Scheduling..."
-                  : `Schedule ${
-                      deliveryChannel === "whatsapp" ? "WhatsApp" : "Manual"
-                    } (${summary.contacts.length})`}
+                <CalendarIcon />
+                <span>
+                  {busyKey === "sched-all"
+                    ? "Scheduling..."
+                    : `Schedule ${
+                        deliveryChannel === "whatsapp" ? "WhatsApp" : "Manual"
+                      } (${summary.contacts.length})`}
+                </span>
               </button>
             )}
           </div>
@@ -589,14 +593,12 @@ export function RemindersPanel({
         <div
           className="toolbar-row"
           style={{
-            padding: "0.85rem",
-            borderRadius: "0.75rem",
-            background: "var(--surface-subtle)",
-            border: "1px solid var(--border)",
+            paddingBlock: "0.75rem",
+            borderBlock: "1px solid var(--border)",
             marginBlockEnd: "1rem",
           }}
         >
-          <fieldset style={{ padding: "0.45rem 0.75rem" }}>
+          <fieldset>
             <legend>Delivery Timing</legend>
             <div className="radio-group" style={{ marginBlockStart: 0 }}>
               <label className="radio-option">
@@ -622,7 +624,7 @@ export function RemindersPanel({
 
           {sendTiming === "scheduled" && (
             <>
-              <fieldset style={{ padding: "0.45rem 0.75rem" }}>
+              <fieldset>
                 <legend>Scheduled Channel</legend>
                 <div className="radio-group" style={{ marginBlockStart: 0 }}>
                   <label className="radio-option">
@@ -689,15 +691,7 @@ export function RemindersPanel({
         </div>
 
         {summary.contacts.length === 0 ? (
-          <div
-            style={{
-              padding: "2rem 1rem",
-              textAlign: "center",
-              borderRadius: "0.75rem",
-              border: "1px dashed var(--border)",
-              color: "var(--text-muted)",
-            }}
-          >
+          <div className="empty-ledger">
             All caught up! Nobody has unpaid balances
             {summary.filterDate ? ` on ${summary.filterDate}` : ""}.
           </div>
@@ -751,10 +745,10 @@ export function RemindersPanel({
                             <li key={item.shareId}>
                               <strong>{item.description}</strong>{" "}
                               <span
-                                className={`badge ${
+                                className={`tag ${
                                   item.section === "paid_on_behalf"
-                                    ? "badge-iou"
-                                    : "badge-split"
+                                    ? "tag-iou"
+                                    : "tag-split"
                                 }`}
                               >
                                 {item.section === "paid_on_behalf"
@@ -801,7 +795,7 @@ export function RemindersPanel({
                         >
                           <button
                             type="button"
-                            className="btn btn-primary btn-sm"
+                            className="btn btn-paid btn-sm"
                             onClick={() =>
                               setConfirmWhatsAppTarget({
                                 contactIds: [contact.contactId],
@@ -809,7 +803,8 @@ export function RemindersPanel({
                               })
                             }
                           >
-                            Send WhatsApp Now
+                            <SendIcon />
+                            <span>Send WhatsApp Now</span>
                           </button>
                           <button
                             type="button"
@@ -822,16 +817,20 @@ export function RemindersPanel({
                               void handleSchedule([contact.contactId]);
                             }}
                           >
-                            {busyKey === `sched-${contact.contactId}`
-                              ? "Scheduling..."
-                              : "Schedule Date/Time"}
+                            <CalendarIcon />
+                            <span>
+                              {busyKey === `sched-${contact.contactId}`
+                                ? "Scheduling..."
+                                : "Schedule Date/Time"}
+                            </span>
                           </button>
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
                             onClick={() => handleCopyMessage(queueItem)}
                           >
-                            Copy Message
+                            <CopyIcon />
+                            <span>Copy Message</span>
                           </button>
                           <button
                             type="button"
@@ -867,14 +866,16 @@ export function RemindersPanel({
                               })
                             }
                           >
-                            Edit Name / Phone
+                            <EditIcon />
+                            <span>Edit Name / Phone</span>
                           </button>
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
                             onClick={() => onSettleContact(contact.contactId)}
                           >
-                            Mark All Paid
+                            <CheckIcon />
+                            <span>Mark All Paid</span>
                           </button>
                         </div>
                       </td>
@@ -887,11 +888,11 @@ export function RemindersPanel({
         )}
       </section>
 
-      <section className="card" aria-label="Scheduled Reminders">
-        <h2 className="card-title">
+      <section className="workbench-pane" aria-label="Scheduled Reminders">
+        <h2 className="pane-title">
           Scheduled Reminders ({scheduled.length})
         </h2>
-        <p className="card-subtitle">
+        <p className="pane-subtitle">
           Items set to <strong>Auto WhatsApp</strong> are dispatched
           automatically by <code>whatsapp-service</code> at the scheduled date
           &amp; time without any browser open.
@@ -940,13 +941,13 @@ export function RemindersPanel({
                         </time>
                       </td>
                       <td data-label="Channel">
-                        <span className="badge badge-split">
+                        <span className="tag tag-split">
                           {item.deliveryChannel === "whatsapp"
                             ? "WhatsApp (Auto)"
                             : "Manual"}
                         </span>
                       </td>
-                      <td data-label="Amount">
+                      <td data-label="Amount" className="tabular-num">
                         {formatPaise(
                           item.totalOwedPaise,
                           settings.currencyCode,
@@ -955,14 +956,14 @@ export function RemindersPanel({
                       </td>
                       <td data-label="Status">
                         <span
-                          className={`badge ${
+                          className={`tag ${
                             item.status === "sent"
-                              ? "badge-paid"
+                              ? "tag-paid"
                               : item.status === "failed" || isDue
-                                ? "badge-unpaid"
+                                ? "tag-unpaid"
                                 : item.status === "cancelled"
-                                  ? "badge-split"
-                                  : "badge-iou"
+                                  ? "tag-split"
+                                  : "tag-iou"
                           }`}
                         >
                           {isDue ? "Due Now" : item.status}
@@ -1031,7 +1032,7 @@ export function RemindersPanel({
                             </button>
                           </div>
                         ) : (
-                          <span className="field-hint">
+                          <span className="field-hint" suppressHydrationWarning>
                             {item.sentAt
                               ? `Sent ${formatDateTimeLabel(item.sentAt)}`
                               : "Closed"}
@@ -1047,9 +1048,9 @@ export function RemindersPanel({
         )}
       </section>
 
-      <section className="card" aria-label="Reminder Delivery Logs">
-        <h2 className="card-title">Recent Reminder Logs</h2>
-        <p className="card-subtitle">
+      <section className="workbench-pane" aria-label="Reminder Delivery Logs">
+        <h2 className="pane-title">Recent Reminder Logs</h2>
+        <p className="pane-subtitle">
           Tracks headless WhatsApp dispatches, clipboard copies, Google Messages
           links, and SMS triggers in SQLite.
         </p>
@@ -1092,14 +1093,14 @@ export function RemindersPanel({
                     <td data-label="Method">{log.mode}</td>
                     <td data-label="Status">
                       <span
-                        className={`badge ${
+                        className={`tag ${
                           log.status === "sent"
-                            ? "badge-paid"
+                            ? "tag-paid"
                             : log.status === "failed"
-                              ? "badge-unpaid"
+                              ? "tag-unpaid"
                               : log.status === "skipped"
-                                ? "badge-iou"
-                                : "badge-split"
+                                ? "tag-iou"
+                                : "tag-split"
                         }`}
                       >
                         {log.status}
@@ -1149,10 +1150,10 @@ export function RemindersPanel({
       >
         {editingContact && (
           <div className="dialog-body">
-            <h1 id={editContactTitleId} className="dialog-title">
+            <h2 id={editContactTitleId} className="dialog-title">
               Edit Contact Details
-            </h1>
-            <p className="card-subtitle" style={{ marginBlockEnd: "0.9rem" }}>
+            </h2>
+            <p className="pane-subtitle" style={{ marginBlockEnd: "0.9rem" }}>
               Updates the participant&apos;s name and WhatsApp number across
               all linked expenses and reminders.
             </p>
@@ -1222,10 +1223,10 @@ export function RemindersPanel({
       >
         {activeQueueItem && (
           <div className="dialog-body">
-            <h1 id={queueTitleId} className="dialog-title">
+            <h2 id={queueTitleId} className="dialog-title">
               Manual Reminder ({queueIndex + 1} of {queueItems.length})
-            </h1>
-            <p className="card-subtitle" style={{ marginBlockEnd: "0.75rem" }}>
+            </h2>
+            <p className="pane-subtitle" style={{ marginBlockEnd: "0.75rem" }}>
               <strong>{activeQueueItem.name}</strong> ({activeQueueItem.phone})
               owes{" "}
               <strong>

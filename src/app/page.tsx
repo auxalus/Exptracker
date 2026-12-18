@@ -36,6 +36,14 @@ export default async function HomePage({
   const initialTab: TabId = VALID_TABS.has(rawTab as TabId)
     ? (rawTab as TabId)
     : "standard_split";
+  const rawTheme =
+    typeof resolvedSearchParams.theme === "string"
+      ? resolvedSearchParams.theme
+      : "";
+  const initialTheme =
+    rawTheme === "light" || rawTheme === "dark" || rawTheme === "system"
+      ? rawTheme
+      : undefined;
 
   const googleStatus =
     typeof resolvedSearchParams.google === "string"
@@ -80,6 +88,7 @@ export default async function HomePage({
       initialTodayDate={todayDate}
       initialNowDateTime={nowDateTime}
       initialTab={initialTab}
+      initialTheme={initialTheme}
       initialStatusBanner={initialStatusBanner}
     />
   );

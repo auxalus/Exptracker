@@ -2,12 +2,14 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { formatDateTimeLabel } from "@/lib/dateFormat";
 import type {
   AppSettings,
   ClientSettings,
   ContactImportPreview,
   ContactRecord,
 } from "@/lib/types";
+import { ArrowRightIcon, EditIcon, UploadIcon } from "./Icons";
 
 interface ContactsPanelProps {
   contacts: ContactRecord[];
@@ -487,14 +489,14 @@ export function ContactsPanel({
   }
 
   return (
-    <div className="split-workspace">
+    <div className="workbench-grid is-equal">
       <div className="form-stack">
-        {/* Card 1: Upload CSV / vCard file */}
-        <section className="card" aria-labelledby={uploadHeadingId}>
-          <h2 id={uploadHeadingId} className="card-title">
+        {/* Upload CSV / vCard file */}
+        <section className="workbench-pane" aria-labelledby={uploadHeadingId}>
+          <h2 id={uploadHeadingId} className="pane-title">
             Upload Contact List (.vcf or .csv)
           </h2>
-          <p className="card-subtitle">
+          <p className="pane-subtitle">
             100% local &amp; instant — zero Google Cloud setup required. Supports
             Google Contacts CSV exports, Apple/Android vCard (<code>.vcf</code>),
             or a simple <code>Name,Phone</code> spreadsheet.
@@ -504,7 +506,7 @@ export function ContactsPanel({
             <div className="field">
               <label htmlFor={fileInputId}>Choose Contacts File (.vcf, .csv)</label>
               <span id={fileHintId} className="field-hint">
-                In Google Contacts: click <strong>Export</strong> →{" "}
+                In Google Contacts: click <strong>Export</strong>, pick{" "}
                 <strong>Google CSV</strong> or <strong>vCard</strong>, then
                 upload here. Numbers default to{" "}
                 <strong>{settings.defaultCountryCode}</strong> if no country code
@@ -565,46 +567,57 @@ export function ContactsPanel({
                   className="btn btn-primary btn-sm"
                   disabled={parsingImport}
                 >
-                  {parsingImport ? "Parsing..." : "Preview Pasted Contacts"}
+                  <UploadIcon />
+                  <span>
+                    {parsingImport ? "Parsing..." : "Preview Pasted Contacts"}
+                  </span>
                 </button>
               </form>
             )}
           </div>
         </section>
 
-        {/* Card 2: Connect Google Account */}
-        <section className="card" aria-labelledby={googleHeadingId}>
+        {/* Connect Google Account */}
+        <section className="workbench-pane" aria-labelledby={googleHeadingId}>
           <div className="toolbar-row" style={{ marginBlockEnd: "0.5rem" }}>
             <div>
-              <h2 id={googleHeadingId} className="card-title">
+              <h2 id={googleHeadingId} className="pane-title">
                 Connect Google Account (Google Contacts API)
               </h2>
-              <p className="card-subtitle" style={{ marginBlockEnd: 0 }}>
+              <p className="pane-subtitle" style={{ marginBlockEnd: 0 }}>
                 Read-only OAuth 2.0 + Google People API sync straight into local
                 SQLite.
               </p>
             </div>
             <span
-              className={`badge ${
-                settings.googleConnected ? "badge-paid" : "badge-iou"
+              className={`tag ${
+                settings.googleConnected ? "tag-paid" : "tag-iou"
               }`}
             >
-              {settings.googleConnected ? "Google Connected" : "Not Connected"}
+              <span
+                className={`status-dot ${
+                  settings.googleConnected ? "is-filled" : "is-hollow"
+                }`}
+                aria-hidden="true"
+              />
+              <span>
+                {settings.googleConnected ? "Google Connected" : "Not Connected"}
+              </span>
             </span>
           </div>
 
           {settings.googleConnected ? (
             <div className="form-stack">
-              <div className="status-toast" style={{ marginBlockEnd: 0 }}>
+              <div className="status-banner" style={{ marginBlockEnd: 0 }}>
                 Signed in as{" "}
                 <strong>
                   {settings.googleConnectedEmail || "Google Account"}
                 </strong>
-                {settings.googleLastSyncedAt
-                  ? ` • Last synced: ${new Date(
-                      settings.googleLastSyncedAt,
-                    ).toLocaleString()}`
-                  : ""}
+                {settings.googleLastSyncedAt ? (
+                  <span suppressHydrationWarning>
+                    {` · Last synced: ${formatDateTimeLabel(settings.googleLastSyncedAt)}`}
+                  </span>
+                ) : null}
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
                 <button
@@ -627,7 +640,7 @@ export function ContactsPanel({
                 </button>
                 <button
                   type="button"
-                  className="btn btn-danger btn-sm"
+                  className="btn btn-danger-outline btn-sm"
                   disabled={disconnectingGoogle}
                   onClick={handleDisconnectGoogle}
                 >
@@ -643,7 +656,8 @@ export function ContactsPanel({
               </p>
               <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
                 <a href="/api/google/auth" className="btn btn-primary">
-                  Connect Google Account →
+                  <span>Connect Google Account</span>
+                  <ArrowRightIcon />
                 </a>
               </div>
             </div>
@@ -695,7 +709,7 @@ export function ContactsPanel({
                     <strong>Google People API</strong>.
                   </li>
                   <li>
-                    Under <strong>OAuth consent screen</strong> (External →
+                    Under <strong>OAuth consent screen</strong> (External,
                     Testing), add your Gmail under <strong>Test users</strong>.
                   </li>
                   <li>
@@ -806,7 +820,8 @@ export function ContactsPanel({
                 </button>
                 {googleConfigured && !settings.googleConnected && (
                   <a href="/api/google/auth" className="btn btn-secondary">
-                    Connect Google Account →
+                    <span>Connect Google Account</span>
+                    <ArrowRightIcon />
                   </a>
                 )}
               </div>
@@ -814,18 +829,18 @@ export function ContactsPanel({
           )}
         </section>
 
-        {/* Card 3: Preview & Import Selector */}
+        {/* Preview & Import Selector */}
         {preview && (
-          <section className="card" aria-label="Contact Import Preview">
+          <section className="workbench-pane" aria-label="Contact Import Preview">
             <div className="toolbar-row" style={{ marginBlockEnd: "0.6rem" }}>
               <div>
-                <h2 className="card-title">
+                <h2 className="pane-title">
                   Review Contacts Before Importing ({preview.ready.length} valid)
                 </h2>
-                <p className="card-subtitle" style={{ marginBlockEnd: 0 }}>
-                  Source: <strong>{preview.format.toUpperCase()}</strong> •{" "}
-                  {preview.totalRowsRead} read •{" "}
-                  {preview.ready.filter((c) => !c.alreadyExists).length} new •{" "}
+                <p className="pane-subtitle" style={{ marginBlockEnd: 0 }}>
+                  Source: <strong>{preview.format.toUpperCase()}</strong> ·{" "}
+                  {preview.totalRowsRead} read ·{" "}
+                  {preview.ready.filter((c) => !c.alreadyExists).length} new ·{" "}
                   {preview.skipped.length} skipped
                 </p>
               </div>
@@ -950,11 +965,11 @@ export function ContactsPanel({
                           </span>
                         </span>
                         {item.alreadyExists ? (
-                          <span className="badge badge-iou">
+                          <span className="tag tag-iou">
                             Saved: {item.existingName}
                           </span>
                         ) : (
-                          <span className="badge badge-paid">New</span>
+                          <span className="tag tag-paid">New</span>
                         )}
                       </label>
                     );
@@ -1013,8 +1028,8 @@ export function ContactsPanel({
 
       {/* Right Column: Add Single Contact & Saved Contacts Directory */}
       <div className="form-stack">
-        <section className="card" aria-labelledby={manualFormHeadingId}>
-          <h2 id={manualFormHeadingId} className="card-title">
+        <section className="workbench-pane" aria-labelledby={manualFormHeadingId}>
+          <h2 id={manualFormHeadingId} className="pane-title">
             Add Single Contact
           </h2>
           <form
@@ -1063,9 +1078,9 @@ export function ContactsPanel({
           </form>
         </section>
 
-        <section className="card" aria-label="Saved Contacts Directory">
+        <section className="workbench-pane" aria-label="Saved Contacts Directory">
           <div className="toolbar-row" style={{ marginBlockEnd: "0.75rem" }}>
-            <h2 className="card-title">
+            <h2 className="pane-title">
               Saved Contacts ({contacts.length})
             </h2>
           </div>
@@ -1127,7 +1142,8 @@ export function ContactsPanel({
                             })
                           }
                         >
-                          Edit Name / Phone
+                          <EditIcon />
+                          <span>Edit</span>
                         </button>
                       </td>
                     </tr>
@@ -1149,10 +1165,10 @@ export function ContactsPanel({
       >
         {editingContact && (
           <div className="dialog-body">
-            <h1 id={editDialogTitleId} className="dialog-title">
+            <h2 id={editDialogTitleId} className="dialog-title">
               Edit Contact Details
-            </h1>
-            <p className="card-subtitle" style={{ marginBlockEnd: "0.9rem" }}>
+            </h2>
+            <p className="pane-subtitle" style={{ marginBlockEnd: "0.9rem" }}>
               Updates the contact&apos;s name and WhatsApp number across all
               expenses and pending reminders.
             </p>

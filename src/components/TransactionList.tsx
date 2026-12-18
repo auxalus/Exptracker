@@ -3,12 +3,14 @@
 import { useState } from "react";
 
 import { formatPaise } from "@/lib/currency";
+import { formatDateTimeLabel } from "@/lib/dateFormat";
 import type {
   AppSettings,
   TransactionRecord,
   TransactionSection,
 } from "@/lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { CheckIcon, TrashIcon } from "./Icons";
 
 interface TransactionListProps {
   section: TransactionSection;
@@ -25,17 +27,6 @@ const SPLIT_METHOD_LABELS: Record<string, string> = {
   percentage: "Percentage Split",
   full_iou: "100% Covered IOU",
 };
-
-function formatDateTimeDisplay(isoLocal: string): string {
-  const parsed = new Date(isoLocal);
-  if (Number.isNaN(parsed.getTime())) return isoLocal;
-  return new Intl.DateTimeFormat("en-IN", {
-    day: "numeric",
-    month: "short",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(parsed);
-}
 
 export function TransactionList({
   section,
@@ -69,7 +60,7 @@ export function TransactionList({
   const sectionTitle =
     section === "paid_on_behalf"
       ? "Paid on Behalf Ledger (IOUs)"
-      : "Standard Expense Splits";
+      : "Standard Clearing Ledger";
 
   async function handleToggle(shareId: number, nextIsPaid: boolean) {
     setBusyShareId(shareId);
@@ -92,13 +83,13 @@ export function TransactionList({
   }
 
   return (
-    <section className="card" aria-label={sectionTitle}>
+    <section className="workbench-pane" aria-label={sectionTitle}>
       <div className="toolbar-row">
         <div>
-          <h2 className="card-title">{sectionTitle}</h2>
-          <p className="card-subtitle" style={{ marginBlockEnd: 0 }}>
-            Toggle each person&apos;s payment status in real time. Unpaid items
-            roll into your Payment Reminders tab.
+          <h2 className="pane-title">{sectionTitle}</h2>
+          <p className="pane-subtitle" style={{ marginBlockEnd: 0 }}>
+            Toggle each person&apos;s settlement in real time. Unpaid shares
+            flow into Reminders &amp; WhatsApp.
           </p>
         </div>
 
@@ -109,7 +100,7 @@ export function TransactionList({
           <select
             id={`date-scope-${section}`}
             className="select"
-            style={{ minInlineSize: "130px", minBlockSize: "38px" }}
+            style={{ minInlineSize: "130px", minBlockSize: "40px" }}
             value={dateScope}
             onChange={(e) => setDateScope(e.target.value as "today" | "all")}
           >
@@ -126,7 +117,7 @@ export function TransactionList({
           <select
             id={`status-filter-${section}`}
             className="select"
-            style={{ minInlineSize: "130px", minBlockSize: "38px" }}
+            style={{ minInlineSize: "130px", minBlockSize: "40px" }}
             value={statusFilter}
             onChange={(e) =>
               setStatusFilter(e.target.value as "all" | "unpaid" | "paid")
@@ -140,66 +131,73 @@ export function TransactionList({
       </div>
 
       {sectionTransactions.length === 0 ? (
-        <div
-          style={{
-            padding: "2rem 1rem",
-            textAlign: "center",
-            borderRadius: "0.75rem",
-            border: "1px dashed var(--border)",
-            color: "var(--text-muted)",
-          }}
-        >
-          No transactions match the current filter in this section yet.
+        <div className="empty-ledger">
+          No entries match this filter yet. Add an expense or switch date/status
+          filters above.
         </div>
       ) : (
-        <div className="tx-list">
+        <div className="ledger-list">
           {sectionTransactions.map((tx) => {
-            const unpaidPaise = tx.shares
-              .filter((s) => !s.isPaid)
+            const totalParticipantsPaise = tx.shares.reduce(
+              (sum, s) => sum + s.shareAmountPaise,
+              0,
+            );
+            const paidPaise = tx.shares
+              .filter((s) => s.isPaid)
               .reduce((sum, s) => sum + s.shareAmountPaise, 0);
+            const unpaidPaise = totalParticipantsPaise - paidPaise;
+            const settledPct =
+              totalParticipantsPaise > 0
+                ? Math.round((paidPaise / totalParticipantsPaise) * 100)
+                : 100;
 
             return (
-              <article key={tx.id} className="tx-card">
-                <div className="tx-card-header">
+              <article key={tx.id} className="ledger-entry">
+                <div className="ledger-entry-header">
                   <div>
-                    <h3 className="tx-title">{tx.description}</h3>
-                    <div className="tx-meta">
+                    <h3 className="ledger-entry-title">{tx.description}</h3>
+                    <div className="ledger-entry-meta">
                       <span
-                        className={`badge ${
+                        className={`tag ${
                           tx.section === "paid_on_behalf"
-                            ? "badge-iou"
-                            : "badge-split"
+                            ? "tag-iou"
+                            : "tag-split"
                         }`}
                       >
-                        {tx.section === "paid_on_behalf"
-                          ? "Paid on Behalf"
-                          : "Standard Split"}
+                        <span className="status-dot is-filled" />
+                        <span>
+                          {tx.section === "paid_on_behalf"
+                            ? "Paid on Behalf"
+                            : "Standard Split"}
+                        </span>
                       </span>
                       <span>
                         {SPLIT_METHOD_LABELS[tx.splitMethod] ?? tx.splitMethod}
                       </span>
-                      <span>•</span>
+                      <span>·</span>
                       <time dateTime={tx.occurredAt}>
-                        {formatDateTimeDisplay(tx.occurredAt)}
+                        {formatDateTimeLabel(tx.occurredAt, {
+                          includeYear: false,
+                        })}
                       </time>
                       {tx.notes && (
                         <>
-                          <span>•</span>
+                          <span>·</span>
                           <span>{tx.notes}</span>
                         </>
                       )}
                     </div>
                   </div>
 
-                  <div className="tx-amount-block">
-                    <div className="tx-total">
+                  <div className="ledger-entry-amount">
+                    <div className="ledger-total">
                       {formatPaise(
                         tx.totalAmountPaise,
                         settings.currencyCode,
                         settings.currencySymbol,
                       )}
                     </div>
-                    <div className="tx-payer-share">
+                    <div className="ledger-payer-note">
                       {tx.section === "paid_on_behalf"
                         ? "You owe ₹0.00 (100% owed)"
                         : `Your share: ${formatPaise(
@@ -209,6 +207,17 @@ export function TransactionList({
                           )}`}
                     </div>
                   </div>
+                </div>
+
+                <div
+                  className="ratio-bar"
+                  style={{ blockSize: "4px", marginBlockStart: "0.6rem" }}
+                  aria-label={`${settledPct}% of participants paid`}
+                >
+                  <span
+                    className="ratio-segment-paid"
+                    style={{ inlineSize: `${settledPct}%` }}
+                  />
                 </div>
 
                 <div className="share-rows">
@@ -233,17 +242,22 @@ export function TransactionList({
                         </span>
 
                         <span
-                          className={`badge ${
-                            share.isPaid ? "badge-paid" : "badge-unpaid"
+                          className={`tag ${
+                            share.isPaid ? "tag-paid" : "tag-unpaid"
                           }`}
                         >
-                          {share.isPaid ? "Paid" : "Unpaid"}
+                          <span
+                            className={`status-dot ${
+                              share.isPaid ? "is-filled" : "is-hollow"
+                            }`}
+                          />
+                          <span>{share.isPaid ? "Paid" : "Unpaid"}</span>
                         </span>
 
                         <button
                           type="button"
                           className={`btn btn-sm ${
-                            share.isPaid ? "btn-secondary" : "btn-primary"
+                            share.isPaid ? "btn-secondary" : "btn-paid"
                           }`}
                           aria-pressed={share.isPaid}
                           aria-label={
@@ -254,28 +268,22 @@ export function TransactionList({
                           disabled={busyShareId === share.id}
                           onClick={() => handleToggle(share.id, !share.isPaid)}
                         >
-                          {busyShareId === share.id
-                            ? "Updating..."
-                            : share.isPaid
-                              ? "Undo Paid"
-                              : "Mark Paid"}
+                          {!share.isPaid && <CheckIcon />}
+                          <span>
+                            {busyShareId === share.id
+                              ? "Updating..."
+                              : share.isPaid
+                                ? "Undo Paid"
+                                : "Mark Paid"}
+                          </span>
                         </button>
                       </div>
                     </div>
                   ))}
                 </div>
 
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    marginBlockStart: "0.75rem",
-                    fontSize: "0.85rem",
-                    color: "var(--text-muted)",
-                  }}
-                >
-                  <span>
+                <div className="ledger-entry-footer">
+                  <span className="tabular-num">
                     {unpaidPaise > 0
                       ? `Pending collection: ${formatPaise(
                           unpaidPaise,
@@ -286,10 +294,11 @@ export function TransactionList({
                   </span>
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
+                    className="btn btn-danger-outline btn-sm"
                     onClick={() => setPendingDeleteTx(tx)}
                   >
-                    Delete
+                    <TrashIcon />
+                    <span>Delete</span>
                   </button>
                 </div>
               </article>

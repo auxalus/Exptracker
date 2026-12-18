@@ -15,6 +15,12 @@ import type {
 } from "@/lib/types";
 import { ContactsPanel } from "./ContactsPanel";
 import {
+  ArrowRightIcon,
+  CloseIcon,
+  MessageIcon,
+  ThemeIcon,
+} from "./Icons";
+import {
   RemindersPanel,
   type WhatsAppServiceStatus,
 } from "./RemindersPanel";
@@ -39,18 +45,19 @@ interface ExptrackerAppProps {
   initialTodayDate: string;
   initialNowDateTime: string;
   initialTab?: TabId;
+  initialTheme?: "system" | "light" | "dark";
   initialStatusBanner?: { text: string; isError: boolean } | null;
 }
 
 const TAB_DEFS: Array<{ id: TabId; label: string; titlePrefix: string }> = [
   {
     id: "standard_split",
-    label: "Standard Expense Splitter",
+    label: "Standard Split",
     titlePrefix: "Standard Splits",
   },
   {
     id: "paid_on_behalf",
-    label: "Paid on Behalf (IOU)",
+    label: "Paid on Behalf",
     titlePrefix: "Paid on Behalf IOUs",
   },
   {
@@ -60,12 +67,12 @@ const TAB_DEFS: Array<{ id: TabId; label: string; titlePrefix: string }> = [
   },
   {
     id: "contacts",
-    label: "Contacts & Google Sync",
-    titlePrefix: "Contacts",
+    label: "Contacts",
+    titlePrefix: "Contacts & Sync",
   },
   {
     id: "settings",
-    label: "Settings & WhatsApp Service",
+    label: "Settings",
     titlePrefix: "Settings",
   },
 ];
@@ -80,6 +87,7 @@ export function ExptrackerApp({
   initialTodayDate,
   initialNowDateTime,
   initialTab = "standard_split",
+  initialTheme,
   initialStatusBanner = null,
 }: ExptrackerAppProps) {
   const tabBaseId = useId();
@@ -110,18 +118,32 @@ export function ExptrackerApp({
     isError: boolean;
   } | null>(initialStatusBanner);
   const [themePref, setThemePref] = useState<"system" | "light" | "dark">(
-    "system",
+    initialTheme ?? "system",
   );
 
-  // Sync SPA page title with active tab
+  useEffect(() => {
+    if (initialTheme) return;
+    try {
+      const saved = window.localStorage.getItem("exptracker-theme");
+      if (saved === "light" || saved === "dark" || saved === "system") {
+        setThemePref(saved);
+      }
+    } catch {
+      // Ignore storage access restrictions
+    }
+  }, [initialTheme]);
+
   useEffect(() => {
     const def = TAB_DEFS.find((t) => t.id === activeTab);
     if (def) {
       document.title = `${def.titlePrefix} | Exptracker`;
     }
+    tabRefs.current[activeTab]?.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+    });
   }, [activeTab]);
 
-  // Apply explicit dark/light override on <html>
   useEffect(() => {
     if (themePref === "system") {
       delete document.documentElement.dataset.theme;
@@ -169,6 +191,13 @@ export function ExptrackerApp({
       }
     }
 
+    const totalUnpaidPaise = standardUnpaidPaise + iouUnpaidPaise;
+    const splitPct =
+      totalUnpaidPaise > 0
+        ? Math.round((standardUnpaidPaise / totalUnpaidPaise) * 100)
+        : 0;
+    const iouPct = totalUnpaidPaise > 0 ? 100 - splitPct : 0;
+
     const activeScheduledCount = scheduledReminders.filter(
       (s) => s.status === "scheduled" || s.status === "processing",
     ).length;
@@ -176,7 +205,9 @@ export function ExptrackerApp({
     return {
       standardUnpaidPaise,
       iouUnpaidPaise,
-      totalUnpaidPaise: standardUnpaidPaise + iouUnpaidPaise,
+      totalUnpaidPaise,
+      splitPct,
+      iouPct,
       standardUnpaidCount,
       iouUnpaidCount,
       activeScheduledCount,
@@ -331,119 +362,222 @@ export function ExptrackerApp({
   }
 
   function cycleTheme() {
-    setThemePref((prev) =>
-      prev === "system" ? "dark" : prev === "dark" ? "light" : "system",
-    );
+    setThemePref((prev) => {
+      const next =
+        prev === "system" ? "dark" : prev === "dark" ? "light" : "system";
+      try {
+        window.localStorage.setItem("exptracker-theme", next);
+      } catch {
+        // Ignore storage access restrictions
+      }
+      return next;
+    });
   }
 
+  const isWhatsAppLive = Boolean(
+    whatsappStatus?.reachable && whatsappStatus?.connected,
+  );
+
   return (
-    <div className="app-shell">
-      <header className="app-header">
-        <div className="brand-block">
-          <div className="brand-mark" aria-hidden="true">
-            {settings.currencySymbol}
+    <div>
+      <header className="shell-header">
+        <div className="shell-inner">
+          <div className="shell-top-bar">
+            <div className="brand-block">
+              <div className="brand-mark" aria-hidden="true">
+                {settings.currencySymbol}
+              </div>
+              <div>
+                <h1 className="brand-title">Exptracker</h1>
+                <p className="brand-subtitle">
+                  Shared splits, 100% IOUs &amp; headless WhatsApp clearing
+                </p>
+              </div>
+            </div>
+
+            <div className="shell-actions">
+              <button
+                type="button"
+                className="shell-btn"
+                onClick={cycleTheme}
+                aria-label={`Switch theme, current: ${themePref}`}
+              >
+                <ThemeIcon />
+                <span>{themePref}</span>
+              </button>
+
+              <Link
+                href="/whatsapp"
+                className={`shell-btn ${
+                  isWhatsAppLive ? "is-live" : "is-attention"
+                }`}
+              >
+                <span
+                  className={`status-dot ${
+                    isWhatsAppLive ? "is-filled" : "is-hollow"
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {isWhatsAppLive ? "WA: Live" : "Connect WA"}
+                </span>
+              </Link>
+
+              <button
+                type="button"
+                className="shell-btn is-hide-mobile"
+                onClick={() => setActiveTab("reminders")}
+              >
+                <MessageIcon />
+                <span>
+                  Reminders ({remindersSummary.contacts.length})
+                </span>
+              </button>
+            </div>
           </div>
-          <div>
-            <h1 className="brand-title">Exptracker</h1>
-            <p className="brand-subtitle">
-              Daily expense splits, Paid-on-Behalf IOUs &amp; headless WhatsApp
-              reminders
-            </p>
+
+          <div
+            className="tablist"
+            role="tablist"
+            aria-label="Exptracker Sections"
+          >
+            {TAB_DEFS.map((tab, index) => {
+              const isSelected = activeTab === tab.id;
+              const badgeCount =
+                tab.id === "standard_split"
+                  ? metrics.standardUnpaidCount
+                  : tab.id === "paid_on_behalf"
+                    ? metrics.iouUnpaidCount
+                    : tab.id === "reminders"
+                      ? remindersSummary.contacts.length
+                      : tab.id === "contacts"
+                        ? contacts.length
+                        : null;
+
+              return (
+                <button
+                  key={tab.id}
+                  ref={(el) => {
+                    tabRefs.current[tab.id] = el;
+                  }}
+                  id={`${tabBaseId}-tab-${tab.id}`}
+                  type="button"
+                  role="tab"
+                  className="tab-btn"
+                  aria-selected={isSelected}
+                  tabIndex={isSelected ? 0 : -1}
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    if (tab.id === "reminders" || tab.id === "settings") {
+                      void refreshWhatsAppStatus();
+                    }
+                  }}
+                  onKeyDown={(e) => handleTabKeyDown(e, index)}
+                >
+                  <span>{tab.label}</span>
+                  {badgeCount !== null && (
+                    <span className="tab-count">{badgeCount}</span>
+                  )}
+                </button>
+              );
+            })}
           </div>
-        </div>
-
-        <div className="header-actions">
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={cycleTheme}
-          >
-            Theme: {themePref}
-          </button>
-
-          <Link
-            href="/whatsapp"
-            className={
-              whatsappStatus?.reachable && whatsappStatus?.connected
-                ? "btn btn-secondary"
-                : "btn btn-primary"
-            }
-          >
-            {whatsappStatus?.reachable && whatsappStatus?.connected
-              ? "WhatsApp: Connected"
-              : "Connect WhatsApp"}
-          </Link>
-
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => setActiveTab("reminders")}
-          >
-            Reminders ({remindersSummary.contacts.length})
-          </button>
         </div>
       </header>
 
-      <main id="main-content" tabIndex={-1}>
-        <section className="kpi-grid" aria-label="Pending Balances Overview">
-          <div className="kpi-card">
-            <p className="kpi-label">Total Pending (All Sections)</p>
-            <p className="kpi-value">
+      <section
+        className="clearing-strip"
+        aria-label="Pending Balances Overview"
+      >
+        <div className="clearing-strip-grid">
+          <div className="clearing-cell">
+            <p className="clearing-label">Total Pending</p>
+            <p className="clearing-value">
               {formatPaise(
                 metrics.totalUnpaidPaise,
                 settings.currencyCode,
                 settings.currencySymbol,
               )}
             </p>
-            <p className="kpi-note">Across all unpaid shares</p>
+            <div
+              className="ratio-bar"
+              role="img"
+              aria-label={
+                metrics.totalUnpaidPaise > 0
+                  ? `${metrics.splitPct}% Standard Split, ${metrics.iouPct}% Paid on Behalf IOU`
+                  : "All balances settled"
+              }
+            >
+              <span
+                className="ratio-segment-split"
+                style={{ inlineSize: `${metrics.splitPct}%` }}
+              />
+              <span
+                className="ratio-segment-iou"
+                style={{ inlineSize: `${metrics.iouPct}%` }}
+              />
+            </div>
+            <p className="clearing-note">
+              {metrics.totalUnpaidPaise > 0
+                ? `${metrics.splitPct}% split · ${metrics.iouPct}% IOU`
+                : "All balances settled"}
+            </p>
           </div>
 
-          <div className="kpi-card">
-            <p className="kpi-label">Standard Split Unpaid</p>
-            <p className="kpi-value">
+          <div className="clearing-cell">
+            <p className="clearing-label">
+              <span className="clearing-swatch is-split" aria-hidden="true" />
+              Standard Split
+            </p>
+            <p className="clearing-value">
               {formatPaise(
                 metrics.standardUnpaidPaise,
                 settings.currencyCode,
                 settings.currencySymbol,
               )}
             </p>
-            <p className="kpi-note">
+            <p className="clearing-note">
               {metrics.standardUnpaidCount} open share(s)
             </p>
           </div>
 
-          <div className="kpi-card">
-            <p className="kpi-label">Paid on Behalf (100% IOUs)</p>
-            <p className="kpi-value">
+          <div className="clearing-cell">
+            <p className="clearing-label">
+              <span className="clearing-swatch is-iou" aria-hidden="true" />
+              Paid on Behalf IOU
+            </p>
+            <p className="clearing-value is-iou">
               {formatPaise(
                 metrics.iouUnpaidPaise,
                 settings.currencyCode,
                 settings.currencySymbol,
               )}
             </p>
-            <p className="kpi-note">{metrics.iouUnpaidCount} open IOU(s)</p>
+            <p className="clearing-note">{metrics.iouUnpaidCount} open IOU(s)</p>
           </div>
 
-          <div className="kpi-card">
-            <p className="kpi-label">WhatsApp Service &amp; Queue</p>
-            <p className="kpi-value">
+          <div className="clearing-cell">
+            <p className="clearing-label">WhatsApp &amp; Queue</p>
+            <p className="clearing-value">
               {!whatsappStatus?.reachable
                 ? "Offline"
                 : whatsappStatus.connected
                   ? "Connected"
-                  : "Not Connected"}
+                  : "Unpaired"}
             </p>
-            <p className="kpi-note">
-              {metrics.activeScheduledCount} scheduled •{" "}
+            <p className="clearing-note">
+              {metrics.activeScheduledCount} scheduled ·{" "}
               {whatsappStatus?.provider ?? settings.whatsappProvider}
             </p>
           </div>
-        </section>
+        </div>
+      </section>
 
+      <main id="main-content" className="workspace-shell" tabIndex={-1}>
         {whatsappStatus !== null &&
           (!whatsappStatus.reachable || !whatsappStatus.connected) && (
             <div
-              className={`status-toast ${
+              className={`status-banner ${
                 !whatsappStatus.reachable ? "is-error" : ""
               }`}
               style={{
@@ -461,14 +595,15 @@ export function ExptrackerApp({
                     : "WhatsApp is Not Connected Yet."}
                 </strong>{" "}
                 {!whatsappStatus.reachable
-                  ? "Start whatsapp-service or open the setup screen for instructions."
+                  ? "Start whatsapp-service or open the pairing screen for instructions."
                   : whatsappStatus.provider === "dry_run"
                     ? "Currently in Dry-Run mode — scan your WhatsApp QR or connect a gateway to send live messages."
                     : whatsappStatus.reason ??
                       "Configure your WhatsApp provider credentials to start sending."}
               </div>
               <Link href="/whatsapp" className="btn btn-primary btn-sm">
-                Connect WhatsApp →
+                <span>Connect WhatsApp</span>
+                <ArrowRightIcon />
               </Link>
             </div>
           )}
@@ -479,7 +614,7 @@ export function ExptrackerApp({
           role="status"
           className={
             statusBanner
-              ? `status-toast ${statusBanner.isError ? "is-error" : ""}`
+              ? `status-banner ${statusBanner.isError ? "is-error" : ""}`
               : "visually-hidden"
           }
         >
@@ -499,57 +634,11 @@ export function ExptrackerApp({
               aria-label="Dismiss notification"
               onClick={() => setStatusBanner(null)}
             >
-              Dismiss
+              <CloseIcon />
+              <span>Dismiss</span>
             </button>
           </div>
         )}
-
-        <div
-          className="tablist"
-          role="tablist"
-          aria-label="Exptracker Sections"
-        >
-          {TAB_DEFS.map((tab, index) => {
-            const isSelected = activeTab === tab.id;
-            const badgeCount =
-              tab.id === "standard_split"
-                ? metrics.standardUnpaidCount
-                : tab.id === "paid_on_behalf"
-                  ? metrics.iouUnpaidCount
-                  : tab.id === "reminders"
-                    ? remindersSummary.contacts.length
-                    : tab.id === "contacts"
-                      ? contacts.length
-                      : null;
-
-            return (
-              <button
-                key={tab.id}
-                ref={(el) => {
-                  tabRefs.current[tab.id] = el;
-                }}
-                id={`${tabBaseId}-tab-${tab.id}`}
-                type="button"
-                role="tab"
-                className="tab-btn"
-                aria-selected={isSelected}
-                tabIndex={isSelected ? 0 : -1}
-                onClick={() => {
-                  setActiveTab(tab.id);
-                  if (tab.id === "reminders" || tab.id === "settings") {
-                    void refreshWhatsAppStatus();
-                  }
-                }}
-                onKeyDown={(e) => handleTabKeyDown(e, index)}
-              >
-                <span>{tab.label}</span>
-                {badgeCount !== null && (
-                  <span className="tab-badge">{badgeCount}</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
 
         <div
           role="tabpanel"
@@ -557,15 +646,13 @@ export function ExptrackerApp({
           hidden={activeTab !== "standard_split"}
         >
           {activeTab === "standard_split" && (
-            <div className="split-workspace">
+            <div className="workbench-grid">
               <TransactionForm
                 defaultSection="standard_split"
                 defaultOccurredAt={initialNowDateTime}
                 settings={settings}
                 contacts={contacts}
-                whatsappConnected={Boolean(
-                  whatsappStatus?.reachable && whatsappStatus?.connected,
-                )}
+                whatsappConnected={isWhatsAppLive}
                 onCreated={handleTransactionCreated}
                 onOpenContactsTab={() => setActiveTab("contacts")}
                 onAnnounce={announce}
@@ -588,15 +675,13 @@ export function ExptrackerApp({
           hidden={activeTab !== "paid_on_behalf"}
         >
           {activeTab === "paid_on_behalf" && (
-            <div className="split-workspace">
+            <div className="workbench-grid">
               <TransactionForm
                 defaultSection="paid_on_behalf"
                 defaultOccurredAt={initialNowDateTime}
                 settings={settings}
                 contacts={contacts}
-                whatsappConnected={Boolean(
-                  whatsappStatus?.reachable && whatsappStatus?.connected,
-                )}
+                whatsappConnected={isWhatsAppLive}
                 onCreated={handleTransactionCreated}
                 onOpenContactsTab={() => setActiveTab("contacts")}
                 onAnnounce={announce}

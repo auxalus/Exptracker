@@ -56,10 +56,10 @@ export function ConfirmDialog({
       }}
     >
       <div className="dialog-body">
-        <h1 id={titleId} className="dialog-title">
+        <h2 id={titleId} className="dialog-title">
           {title}
-        </h1>
-        <p className="card-subtitle" style={{ marginBlockEnd: "0.75rem" }}>
+        </h2>
+        <p className="pane-subtitle" style={{ marginBlockEnd: "0.75rem" }}>
           {description}
         </p>
         {children}

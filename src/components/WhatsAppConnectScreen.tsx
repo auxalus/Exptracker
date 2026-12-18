@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-import type { WhatsAppProviderType } from "@/lib/types";
+import type { ClientSettings, WhatsAppProviderType } from "@/lib/types";
+import { ArrowLeftIcon, ArrowRightIcon, SendIcon } from "./Icons";
 import type { WhatsAppServiceStatus } from "./RemindersPanel";
-import type { ClientSettings } from "./SettingsPanel";
 
 interface WhatsAppConnectScreenProps {
   initialSettings: ClientSettings;
@@ -323,60 +323,75 @@ export function WhatsAppConnectScreen({
   const isLiveConnected = Boolean(status.reachable && status.connected);
 
   return (
-    <div className="app-shell">
-      <header className="app-header">
-        <div className="brand-block">
-          <div className="brand-mark" aria-hidden="true">
-            WA
-          </div>
-          <div>
-            <h1 className="brand-title">Connect WhatsApp</h1>
-            <p className="brand-subtitle">
-              Mirror your personal WhatsApp via QR code (browserless) or
-              connect an official gateway
-            </p>
-          </div>
-        </div>
+    <div>
+      <header className="shell-header">
+        <div className="shell-inner">
+          <div className="shell-top-bar">
+            <div className="brand-block">
+              <div className="brand-mark" aria-hidden="true">
+                WA
+              </div>
+              <div>
+                <h1 className="brand-title">Connect WhatsApp</h1>
+                <p className="brand-subtitle">
+                  Mirror your personal WhatsApp via QR code (browserless) or
+                  connect an official gateway
+                </p>
+              </div>
+            </div>
 
-        <div className="header-actions">
-          <Link href="/" className="btn btn-secondary">
-            ← Back to Exptracker
-          </Link>
+            <div className="shell-actions">
+              <Link href="/" className="shell-btn">
+                <ArrowLeftIcon />
+                <span>Back to Exptracker</span>
+              </Link>
+            </div>
+          </div>
         </div>
       </header>
 
-      <main id="main-content" tabIndex={-1}>
+      <main id="main-content" className="workspace-shell" tabIndex={-1}>
         <div
           aria-live="polite"
           aria-atomic="true"
           role="status"
           className={
             banner
-              ? `status-toast ${banner.isError ? "is-error" : ""}`
+              ? `status-banner ${banner.isError ? "is-error" : ""}`
               : "visually-hidden"
           }
         >
           {banner ? banner.text : ""}
         </div>
 
-        <section className="card" style={{ marginBlockEnd: "1.5rem" }}>
+        <section
+          className="workbench-pane"
+          style={{ marginBlockEnd: "1.4rem" }}
+        >
           <div className="toolbar-row" style={{ marginBlockEnd: 0 }}>
             <div>
-              <h2 className="card-title">
+              <h2 className="pane-title">
                 Connection Status:{" "}
                 <span
-                  className={`badge ${
-                    isLiveConnected ? "badge-paid" : "badge-unpaid"
+                  className={`tag ${
+                    isLiveConnected ? "tag-paid" : "tag-unpaid"
                   }`}
                 >
-                  {isLiveConnected
-                    ? `Connected (${status.provider})`
-                    : !status.reachable
-                      ? "Service Offline"
-                      : "Not Connected"}
+                  <span
+                    className={`status-dot ${
+                      isLiveConnected ? "is-filled" : "is-hollow"
+                    }`}
+                  />
+                  <span>
+                    {isLiveConnected
+                      ? `Connected (${status.provider})`
+                      : !status.reachable
+                        ? "Service Offline"
+                        : "Not Connected"}
+                  </span>
                 </span>
               </h2>
-              <p className="card-subtitle" style={{ marginBlockEnd: 0 }}>
+              <p className="pane-subtitle" style={{ marginBlockEnd: 0 }}>
                 {!status.reachable
                   ? status.error ??
                     "The companion whatsapp-service process/container is not running."
@@ -419,12 +434,12 @@ export function WhatsAppConnectScreen({
           )}
         </section>
 
-        <div className="split-workspace">
-          <section className="card" aria-label="WhatsApp Connection Setup">
-            <h2 className="card-title">
-              Step 1: Link Your WhatsApp Account
+        <div className="workbench-grid is-equal">
+          <section className="workbench-pane" aria-label="WhatsApp Connection Setup">
+            <h2 className="pane-title">
+              Link Your WhatsApp Account
             </h2>
-            <p className="card-subtitle">
+            <p className="pane-subtitle">
               Runs 100% headlessly inside <code>whatsapp-service</code> (no
               browser or remote debugging).
             </p>
@@ -491,7 +506,7 @@ export function WhatsAppConnectScreen({
                       <div style={{ marginBlockStart: "0.75rem" }}>
                         <button
                           type="button"
-                          className="btn btn-danger btn-sm"
+                          className="btn btn-danger-outline btn-sm"
                           disabled={qrActionBusy}
                           onClick={() => triggerQrAction("logout")}
                         >
@@ -515,8 +530,8 @@ export function WhatsAppConnectScreen({
                             Open <strong>WhatsApp</strong> on your phone.
                           </li>
                           <li>
-                            Go to <strong>Settings → Linked Devices</strong>{" "}
-                            (or <strong>⋮ Menu → Linked Devices</strong>).
+                            Go to <strong>Settings · Linked Devices</strong> (or{" "}
+                            <strong>Menu · Linked Devices</strong>).
                           </li>
                           <li>
                             Tap <strong>Link a Device</strong> and scan the QR
@@ -525,27 +540,9 @@ export function WhatsAppConnectScreen({
                         </ol>
                       </div>
 
-                      <div
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          alignItems: "center",
-                          gap: "0.75rem",
-                          padding: "1.25rem",
-                          borderRadius: "0.9rem",
-                          border: "1px solid var(--border)",
-                          background: "var(--surface-subtle)",
-                        }}
-                      >
+                      <div className="qr-frame">
                         {qrSnap.qrDataUrl ? (
-                          <div
-                            style={{
-                              background: "#ffffff",
-                              padding: "14px",
-                              borderRadius: "14px",
-                              border: "1px solid #cbd5e1",
-                            }}
-                          >
+                          <div className="qr-mat">
                             {/* Base64 PNG QR generated by local whatsapp-service */}
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
@@ -557,19 +554,7 @@ export function WhatsAppConnectScreen({
                             />
                           </div>
                         ) : (
-                          <div
-                            style={{
-                              inlineSize: "260px",
-                              blockSize: "260px",
-                              display: "grid",
-                              placeItems: "center",
-                              textAlign: "center",
-                              padding: "1rem",
-                              borderRadius: "12px",
-                              border: "1px dashed var(--border-strong)",
-                              color: "var(--text-muted)",
-                            }}
-                          >
+                          <div className="qr-placeholder">
                             {qrActionBusy || qrSnap.state === "connecting"
                               ? "Connecting to WhatsApp & generating QR code..."
                               : !status.reachable
@@ -775,9 +760,9 @@ export function WhatsAppConnectScreen({
             </form>
           </section>
 
-          <section className="card" aria-label="Send Live Test Message">
-            <h2 className="card-title">Step 2: Send a Test Message</h2>
-            <p className="card-subtitle">
+          <section className="workbench-pane" aria-label="Send Live Test Message">
+            <h2 className="pane-title">Send a Test Message</h2>
+            <p className="pane-subtitle">
               Once connected above, send a test WhatsApp message to verify
               delivery before heading back to log expenses.
             </p>
@@ -802,9 +787,8 @@ export function WhatsAppConnectScreen({
                 <label htmlFor="cw-test-msg">Test Message</label>
                 <textarea
                   id="cw-test-msg"
-                  className="input"
+                  className="textarea"
                   rows={4}
-                  style={{ minBlockSize: "100px", resize: "vertical" }}
                   value={testMessage}
                   onChange={(e) => setTestMessage(e.target.value)}
                 />
@@ -812,16 +796,20 @@ export function WhatsAppConnectScreen({
 
               <button
                 type="submit"
-                className="btn btn-primary"
+                className="btn btn-paid"
                 disabled={sendingTest || !status.reachable || !isLiveConnected}
               >
-                {sendingTest ? "Sending Test..." : "Send Test WhatsApp Message"}
+                <SendIcon />
+                <span>
+                  {sendingTest ? "Sending Test..." : "Send Test WhatsApp Message"}
+                </span>
               </button>
             </form>
 
             <div style={{ marginBlockStart: "1.5rem" }}>
               <Link href="/" className="btn btn-secondary">
-                Done — Return to Expense Tracker →
+                <span>Return to Expense Tracker</span>
+                <ArrowRightIcon />
               </Link>
             </div>
           </section>

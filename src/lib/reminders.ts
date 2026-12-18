@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { formatPaise } from "./currency.ts";
+import { formatShortDate } from "./dateFormat.ts";
 import { getDb, getSettings } from "./db.ts";
 import type {
   ContactReminderSummary,
@@ -26,17 +27,6 @@ export function getLocalNowDateTimeInput(now = new Date()): string {
   return `${date}T${hours}:${minutes}`;
 }
 
-function formatReadableDate(isoDate: string): string {
-  const [year, month, day] = isoDate.split("-").map(Number);
-  if (!year || !month || !day) return isoDate;
-  const date = new Date(year, month - 1, day);
-  return new Intl.DateTimeFormat("en-IN", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  }).format(date);
-}
-
 /**
  * Formats an itemized payment reminder message for Google Messages.
  */
@@ -50,7 +40,7 @@ export function formatReminderMessage(params: {
 }): string {
   const firstName = params.recipientName.trim().split(/\s+/)[0] || "there";
   const scopeText = params.filterDate
-    ? `for ${formatReadableDate(params.filterDate)}`
+    ? `for ${formatShortDate(params.filterDate)}`
     : "across pending expenses";
 
   const lines = params.items.map((item) => {
